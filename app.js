@@ -3446,7 +3446,7 @@ function getImageResolutionOptions(mode, model, aspectRatio) {
 function getImageQualityOptions(mode, model) {
   const metadata = getServerModels(mode, 'image').find(item => item.model === model)?.metadata || {};
   const ranks = { low: 1, standard: 2, medium: 2, high: 3, hd: 3, xhigh: 4, max: 5 };
-  const preferHigh = mode === 'canvas' && /(?:^|[-_\s])(?:gemini|nano[-_\s]*banana)(?:$|[-_\s])/i.test(String(model));
+  const preferHigh = mode === 'canvas' && /(?:^|[-_\s])(?:gemini|nano[-_\s]*banana)(?:$|[-_\s])/i.test(String(metadata.providerModel || model));
   const values = (Array.isArray(metadata.qualities) ? metadata.qualities : []).filter(value => typeof value === 'string' && value.trim() && value.length <= 64);
   const suppliedHigh = values.some(value => value.trim().toLowerCase() === 'high');
   if (preferHigh && !suppliedHigh) values.push('high');
@@ -3478,6 +3478,7 @@ function getGifGenerationSettings(aspectRatio = '16:9') {
 
 function getImageFormatOptions(mode, model) {
   const metadata = getServerModels(mode, 'image').find(item => item.model === model)?.metadata || {};
+  model = metadata.providerModel || model;
   const officialGif = ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'].includes(model);
   const officialRaster = ['gpt-image-2', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'].includes(model);
   // Explicit manual passthrough for the supplier ID seen in the user's configuration.
@@ -3598,12 +3599,22 @@ function getPreferredServerModel(mode, operation, preferred = '') {
   const preferredValue = String(preferred || '').trim();
   const preferredModel = models.find(item => item.model === preferredValue)?.model;
   if (preferredModel) return preferredModel;
+  if (preferredValue.startsWith('api-model:')) {
+    try {
+      const [, profile, raw] = preferredValue.split(':');
+      const match = models.find(item => item.metadata?.apiGroupId === decodeURIComponent(profile) && item.metadata?.providerModel === decodeURIComponent(raw));
+      if (match) return match.model;
+    } catch { /* Ignore an obsolete local selection. */ }
+  } else {
+    const match = models.find(item => item.metadata?.providerModel === preferredValue);
+    if (match) return match.model;
+  }
   return models.find(item => item.metadata?.isDefault === true)?.model || models[0].model;
 }
 
 function getModelDisplayName(item) {
   const name = String(item?.display_name || item?.model || '').trim();
-  const group = ['image', 'video'].includes(item?.operation) ? String(item?.metadata?.apiGroupName || '').trim() : '';
+  const group = ['image', 'video', 'llm', 'long-script'].includes(item?.operation) ? String(item?.metadata?.apiGroupName || '').trim() : '';
   return name && group ? `${name}（${group}）` : name;
 }
 
@@ -5649,14 +5660,10 @@ async function saveDynamicApiConfig() {
           modelMetadata: Object.fromEntries(uniqueApiModels(profile.models).map(model => [model, profile.modelMetadata?.[model] || { resolutions: [] }]))
         };
       });
-      const owners = new Map();
-      profiles.forEach((profile, index) => profile.models.forEach(model => {
-        if (owners.has(model)) throw new Error(`${meta.label}模型“${model}”同时选在 Key ${owners.get(model) + 1} 和 Key ${index + 1}，请只保留一个`);
-        owners.set(model, index);
-      }));
+
       const models = uniqueApiModels(profiles.flatMap(profile => profile.models));
       const oldDefault = previousConfig[name]?.model;
-      const model = models.includes(oldDefault) ? oldDefault : (models[0] || '');
+      const model = models.includes(oldDefault) || String(oldDefault).startsWith('api-model:') ? oldDefault : (models[0] || '');
       const defaultProfile = profiles.find(profile => profile.models.includes(model)) || profiles[0];
       nextConfig[name] = {
         ...(previousConfig[name] || {}),
@@ -8115,7 +8122,7 @@ function createChatImageResultCard(container, taskId, promptText, model, aspectR
       </span>
     </div>
     <div style="font-size: 0.775rem; color: var(--text-muted); margin: 8px 0;">
-      模型: <code>${escapeHTML(model)}</code> | 比例: ${escapeHTML(aspectRatio)} | 分辨率: ${escapeHTML(imageSelection.size || imageSelection.resolution || '模型默认 / 自动')} | 品质: ${escapeHTML(imageSelection.quality || '模型默认 / 自动')} | 数量: ${count} 张${imageSelection.output_format ? ` | 格式: ${escapeHTML(imageSelection.output_format.toUpperCase())}${imageSelection.frame_count ? ` · ${escapeHTML(String(imageSelection.frame_count))} 帧 · ${escapeHTML(String(imageSelection.frame_duration_ms))}ms/帧` : ''}` : ''}
+      模型: <code>${escapeHTML(model.startsWith('api-model:') ? getServerModelLabel('creation', 'image', model) : model)}</code> | 比例: ${escapeHTML(aspectRatio)} | 分辨率: ${escapeHTML(imageSelection.size || imageSelection.resolution || '模型默认 / 自动')} | 品质: ${escapeHTML(imageSelection.quality || '模型默认 / 自动')} | 数量: ${count} 张${imageSelection.output_format ? ` | 格式: ${escapeHTML(imageSelection.output_format.toUpperCase())}${imageSelection.frame_count ? ` · ${escapeHTML(String(imageSelection.frame_count))} 帧 · ${escapeHTML(String(imageSelection.frame_duration_ms))}ms/帧` : ''}` : ''}
     </div>
     <div class="chat-image-batch-progress" id="chat-image-target-${taskId}"></div>
   `;
@@ -8657,7 +8664,7 @@ function renderLlmConfirmCard(aiBox, rawPrompt, currentExpandedPrompt, options, 
         ${errorBannerHtml}
         ${mediaBadgeHtml}
         <div class="video-submit-parameter-summary">
-          <span>模型：${escapeHTML(options?.model || '')}</span>
+          <span>模型：${escapeHTML(options?.model?.startsWith('api-model:') ? getServerModelLabel('creation', 'video', options.model) : (options?.model || ''))}</span>
           <span>比例：${escapeHTML(options?.aspectRatio || '16:9')}</span>
           <span>分辨率：${escapeHTML(normalizeVideoResolution(options?.resolution, '720p'))}</span>
           <span>时长：${escapeHTML(String(options?.duration || 5))} 秒</span>
@@ -8971,7 +8978,17 @@ async function regenerateGenerationTask(taskId, button = null) {
   try {
     const snapshot = await getTaskRegenerationSnapshot(original || angle);
     const request = window.TaskRegeneration.toRequest(snapshot);
-    if (!getServerModels(request.mode, request.operation).some(item => item.model === request.model)) throw new Error('原任务模型已从 API 配置中移除，请先恢复原模型配置');
+    const replayModels = getServerModels(request.mode, request.operation);
+    let replayModel = replayModels.find(item => item.model === request.model && (!request.apiProfileId || item.metadata?.apiGroupId === request.apiProfileId));
+    if (!replayModel && request.apiProfileId) {
+      let rawModel = request.model;
+      if (rawModel.startsWith('api-model:')) {
+        try { rawModel = decodeURIComponent(rawModel.split(':')[2]); } catch { rawModel = ''; }
+      }
+      replayModel = replayModels.find(item => item.metadata?.apiGroupId === request.apiProfileId && (item.metadata?.providerModel || item.model) === rawModel);
+    }
+    if (!replayModel) throw new Error('原任务的 API 分组或模型已从配置中移除，请先恢复对应配置');
+    request.model = replayModel.model;
     const session = SessionSystem.getActive();
     if (session?.id !== clickedSessionId || (activeLocalConversation?.id || null) !== localConversationId) throw new Error('素材校验期间会话已切换，请回原会话再次生成');
     const isCanvas = request.mode === 'canvas';
@@ -9355,7 +9372,7 @@ function createChatGenCard(container, taskId, promptText, model, aspectRatio, du
       ${renderRegenerateTaskButton(taskId)}
     </div>
     <div style="font-size: 0.775rem; color: var(--text-muted);">
-      ⚙️ 模型: <code>${escapeHTML(model)}</code> | 比例: ${escapeHTML(aspectRatio)} | 时长: ${duration}s
+      ⚙️ 模型: <code>${escapeHTML(model.startsWith('api-model:') ? getServerModelLabel('creation', 'video', model) : model)}</code> | 比例: ${escapeHTML(aspectRatio)} | 时长: ${duration}s
     </div>
     <div class="chat-video-progress-track chat-video-status" data-video-progress-track data-status="${escapeHTML(initialStatus)}" role="status" aria-label="视频生成状态">
       <div class="chat-video-progress-label" data-video-progress-label aria-live="polite">${renderChatVideoProgressLabel(initialStatus, initialProgress, billingTask)}</div>

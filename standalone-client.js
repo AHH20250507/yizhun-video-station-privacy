@@ -228,8 +228,18 @@
       profiles = [normalizeProviderProfile({ id: `${name}-primary`, label: `${PROVIDER_LABELS[name] || name} Key 1`, baseUrl: config.baseUrl, apiKey: config.apiKey, models: legacyModels }, 0, name)];
     }
     const models = uniqueModels([...legacyModels, ...profiles.flatMap(profile => profile.models)]);
-    const defaultModel = model && models.includes(model) ? model : models[0];
-    const defaultProfile = profiles.find(profile => profile.models.includes(defaultModel)) || profiles[0];
+    let selectedProfile, selectedRaw;
+    if (model.startsWith('api-model:')) {
+      try {
+        const parts = model.split(':');
+        if (parts.length === 3) {
+          selectedRaw = decodeURIComponent(parts[2]);
+          selectedProfile = profiles.find(profile => profile.id === decodeURIComponent(parts[1]) && profile.models.includes(selectedRaw));
+        }
+      } catch { /* An invalid saved selection falls back to the configured models. */ }
+    }
+    const defaultModel = selectedProfile ? model : model && models.includes(model) ? model : models[0];
+    const defaultProfile = selectedProfile || profiles.find(profile => profile.models.includes(defaultModel)) || profiles[0];
     return {
       ...config,
       baseUrl: normalizeBaseUrl(config.baseUrl || defaultProfile?.baseUrl || ''),
@@ -407,25 +417,39 @@
     return operation === 'image' ? 'image' : operation === 'video' ? 'video' : 'llm';
   }
 
-  function configuredProvider(operation, model = '') {
+  function configuredProvider(operation, model = '', apiProfileId = '') {
     const name = providerFor(operation);
     const provider = readConfig()[name];
+    model = model || provider.model || '';
+    if (String(model).startsWith('api-model:')) {
+      try {
+        const parts = model.split(':');
+        if (parts.length !== 3) throw new Error();
+        const selectedId = decodeURIComponent(parts[1]);
+        if (apiProfileId && selectedId !== apiProfileId) throw new Error();
+        apiProfileId = selectedId;
+        model = decodeURIComponent(parts[2]);
+      } catch { throw new Error('API 分组模型选择无效，请重新选择'); }
+    }
     if (provider.profiles?.length) {
-      const profile = provider.profiles.find(candidate => candidate.models.includes(model))
+      const profile = apiProfileId ? provider.profiles.find(candidate => candidate.id === apiProfileId && candidate.models.includes(model))
+        : provider.profiles.find(candidate => candidate.models.includes(model))
         || provider.profiles.find(candidate => candidate.models.includes(provider.model))
         || provider.profiles[0];
+      if (apiProfileId && !profile) throw new Error('原 API 分组或模型已移除，请恢复对应分组后重试');
       if (!profile?.baseUrl || !profile?.apiKey) {
         throw new Error(`${PROVIDER_LABELS[name] || name}模型 ${model || provider.model} 对应的 API 地址或 Key 未配置`);
       }
-      return { ...provider, ...profile, name, cacheKey: `${name}:${profile.id}`, profileId: profile.id };
+      return { ...provider, ...profile, name, model: model || provider.model, cacheKey: `${name}:${profile.id}`, profileId: profile.id };
     }
+    if (apiProfileId) throw new Error('原 API 分组已移除，请恢复对应分组后重试');
     if (!provider.baseUrl || !provider.apiKey) {
       const label = name === 'image' ? '图片' : name === 'video' ? '视频' : 'LLM';
       const error = new Error(`请先点击右上角“API 设置”，填写${label} API 地址和 Key`);
       error.code = 'API_NOT_CONFIGURED';
       throw error;
     }
-    return { name, ...provider };
+    return { name, ...provider, model: model || provider.model };
   }
 
   async function providerRequest(provider, path, options = {}) {
@@ -740,9 +764,13 @@
     return () => signal?.removeEventListener('abort', onAbort);
   }
 
-  async function createGeneration({ mode = 'creation', operation, model, prompt = '', input = {}, duration = 1, count = 1, requestId, signal, onProgress, regenerationRefs }) {
+  async function createGeneration({ mode = 'creation', operation, model, apiProfileId = '', prompt = '', input = {}, duration = 1, count = 1, requestId, signal, onProgress, regenerationRefs }) {
+    // Resolve the selected API group before awaiting; never send the local selection key upstream.
+    const provider = configuredProvider(operation, model, apiProfileId);
+    model = model || provider.model;
     const task = {
       id: uid(), requestId: requestId || uid('request_'), mode, operation, model,
+      apiProfileId: provider.profileId || '', providerModel: provider.model,
       status: 'running', reservedCredits: 0, consumedCredits: 0, providerTaskId: null,
       prompt, input: clone(input), output: {}, errorMessage: null,
       createdAt: nowIso(), updatedAt: nowIso(), finishedAt: null
@@ -751,13 +779,13 @@
       const refs = regenerationRefs || ['images', 'videos', 'audios'].flatMap((key, typeIndex) =>
         (input[key] || []).map(value => ({ type: ['image', 'video', 'audio'][typeIndex], reference: typeof value === 'string' ? value : (value.reference || value.url || value.source), url: typeof value === 'string' && !value.startsWith('media://') ? value : '' }))
       ).map((item, index) => ({ ...item, tag: `@图${index + 1}` }));
-      regenerationSnapshots.set(task.id, window.TaskRegeneration.capture({ mode, operation, model, prompt, input, duration, count }, refs));
+      regenerationSnapshots.set(task.id, window.TaskRegeneration.capture({ mode, operation, model, apiProfileId: provider.profileId || '', prompt, input, duration, count }, refs));
     }
     const stopWatching = watchGenerationCancellation(task, signal);
     await saveTask(task);
     try {
       throwIfGenerationCanceled(task, signal);
-      const provider = configuredProvider(operation, model);
+      model = provider.model;
       if (operation === 'image' && Object.prototype.hasOwnProperty.call(input, 'output_format')) {
         if (!['png', 'jpeg', 'webp', 'gif'].includes(input.output_format)) {
           throw new Error('output_format 仅支持 png、jpeg、webp、gif');
@@ -881,7 +909,7 @@
     if (terminal.has(task.status) || !task.providerTaskId) return clone(task);
     const stopWatching = watchGenerationCancellation(task, signal);
     try {
-      const provider = configuredProvider(task.operation, task.model);
+      const provider = configuredProvider(task.operation, task.providerModel || task.model, task.apiProfileId);
       const pathTemplate = provider.pollPath || (task.operation === 'video' ? '/v1/videos/{id}' : '/v1/image/generations/{id}');
       if (task.operation === 'image' && Array.isArray(task.providerJobs) && task.providerJobs.length) {
         try {
@@ -1043,20 +1071,29 @@
       if (profileModels.length) return uniqueModels(profileModels);
       return provider.baseUrl && provider.apiKey ? uniqueModels(provider.models || []) : [];
     };
-    const modelMetadataFor = (provider, model) => {
-      const profile = (provider.profiles || []).find(item => (item.models || []).includes(model))
+    const modelMetadataFor = (provider, model, selectedProfile) => {
+      const profile = selectedProfile || (provider.profiles || []).find(item => (item.models || []).includes(model))
         || (provider.profiles || []).find(item => (item.models || []).includes(provider.model))
         || provider.profiles?.[0];
       const metadata = profile?.modelMetadata?.[model] || provider.modelMetadata?.[model] || {};
       return {
         ...(provider === config.image ? withOfficialImageSpecifications(model, metadata) : metadata),
+        providerModel: model,
         apiGroupId: profile?.id || '',
         apiGroupName: profile?.label || ''
       };
     };
-    const rowsFor = (modes, operation, providerName) => modes.flatMap(mode => configuredModels(config[providerName]).map(model =>
-      row(mode, operation, model, model, providerName, model === config[providerName].model, modelMetadataFor(config[providerName], model))
-    ));
+    const rowsFor = (modes, operation, providerName) => {
+      const provider = config[providerName];
+      return modes.flatMap(mode => configuredModels(provider).flatMap(model => {
+        const owners = (provider.profiles || []).filter(profile => profile.models.includes(model));
+        if (owners.length < 2) return [row(mode, operation, model, model, providerName, model === provider.model, modelMetadataFor(provider, model))];
+        return owners.filter(profile => profile.baseUrl && profile.apiKey).map((profile, index) => {
+          const selection = `api-model:${encodeURIComponent(profile.id)}:${encodeURIComponent(model)}`;
+          return row(mode, operation, selection, model, providerName, provider.model === selection || (model === provider.model && index === 0), modelMetadataFor(provider, model, profile));
+        });
+      }));
+    };
     return [
       ...rowsFor(['creation', 'canvas'], 'video', 'video'),
       ...rowsFor(['creation', 'canvas'], 'llm', 'llm'),

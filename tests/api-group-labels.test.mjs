@@ -34,9 +34,8 @@ test('model source labels match actual request routing including duplicate model
   const ctx={readConfig:()=>({image,video,llm:{models:[]}}),uniqueModels:values=>[...new Set(values)],withOfficialImageSpecifications:(_model,meta)=>meta};
   vm.createContext(ctx);
   for(const name of ['providerFor','configuredProvider','modelRows']) vm.runInContext(source(client,name,'  '),ctx);
-  for(const model of ['shared','second']) {
-    const row=ctx.modelRows().find(item=>item.operation==='image'&&item.mode==='creation'&&item.model===model);
-    const provider=ctx.configuredProvider('image',model);
+  for(const row of ctx.modelRows().filter(item=>item.operation==='image'&&item.mode==='creation')) {
+    const provider=ctx.configuredProvider('image',row.model);
     assert.equal(row.metadata.apiGroupName,provider.label);
     assert.equal(row.metadata.apiGroupId,provider.profileId);
   }
@@ -52,6 +51,7 @@ test('model display appends group in parentheses without changing provider model
   assert.equal(ctx.getModelDisplayName(row),'一米 2.5（API1）');
   assert.equal(row.model,'image-2.5');
   assert.equal(ctx.getModelDisplayName({...row,operation:'video'}),'一米 2.5（API1）');
-  assert.equal(ctx.getModelDisplayName({...row,operation:'llm'}),'一米 2.5');
+  assert.equal(ctx.getModelDisplayName({...row,operation:'llm'}),'一米 2.5（API1）');
+  assert.equal(ctx.getModelDisplayName({...row,operation:'long-script'}),'一米 2.5（API1）');
   assert.equal(ctx.getModelDisplayName({model:'legacy'}),'legacy');
 });

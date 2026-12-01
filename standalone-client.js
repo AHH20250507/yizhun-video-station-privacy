@@ -208,7 +208,7 @@
   function normalizeProviderProfile(profile = {}, index = 0, name = 'image') {
     return {
       id: String(profile.id || `${name}-${index + 1}`).trim(),
-      label: String(profile.label || `${PROVIDER_LABELS[name] || name} Key ${index + 1}`).trim(),
+      label: String(profile.label || '').trim().slice(0, 64) || `${PROVIDER_LABELS[name] || name} Key ${index + 1}`,
       baseUrl: normalizeBaseUrl(profile.baseUrl || ''),
       apiKey: String(profile.apiKey || '').trim(),
       models: uniqueModels(profile.models),
@@ -1048,7 +1048,11 @@
         || (provider.profiles || []).find(item => (item.models || []).includes(provider.model))
         || provider.profiles?.[0];
       const metadata = profile?.modelMetadata?.[model] || provider.modelMetadata?.[model] || {};
-      return provider === config.image ? withOfficialImageSpecifications(model, metadata) : metadata;
+      return {
+        ...(provider === config.image ? withOfficialImageSpecifications(model, metadata) : metadata),
+        apiGroupId: profile?.id || '',
+        apiGroupName: profile?.label || ''
+      };
     };
     const rowsFor = (modes, operation, providerName) => modes.flatMap(mode => configuredModels(config[providerName]).map(model =>
       row(mode, operation, model, model, providerName, model === config[providerName].model, modelMetadataFor(config[providerName], model))

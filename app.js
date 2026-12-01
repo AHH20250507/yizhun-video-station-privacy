@@ -3602,7 +3602,9 @@ function getPreferredServerModel(mode, operation, preferred = '') {
 }
 
 function getModelDisplayName(item) {
-  return String(item?.display_name || item?.model || '').trim();
+  const name = String(item?.display_name || item?.model || '').trim();
+  const group = ['image', 'video'].includes(item?.operation) ? String(item?.metadata?.apiGroupName || '').trim() : '';
+  return name && group ? `${name}（${group}）` : name;
 }
 
 function normalizeVideoResolution(value, fallback = '') {
@@ -5404,7 +5406,7 @@ function collectApiProviderDraftFromDom() {
       return {
         ...previous,
         id: card.dataset.profileId,
-        label: `${API_PROVIDER_UI_META[name].label} Key ${index + 1}`,
+        label: card.querySelector('[data-api-profile-label]')?.value.trim().slice(0, 64) || `${API_PROVIDER_UI_META[name].label} Key ${index + 1}`,
         baseUrl: card.querySelector('[data-api-base-url]')?.value.trim() || '',
         apiKey: card.querySelector('[data-api-key]')?.value.trim() || '',
         models: uniqueApiModels(models),
@@ -5431,8 +5433,9 @@ function renderApiProviderDraft() {
     const profiles = apiProviderDraft[name]?.profiles || [createEmptyApiProfile(name, 0)];
     list.innerHTML = profiles.map((profile, index) => `
       <article class="api-key-card" data-provider="${name}" data-profile-id="${escapeHTML(profile.id)}">
-        <div class="api-key-card-head"><span><b>${meta.label} Key ${index + 1}</b><small>${(profile.models || []).length ? `已启用 ${(profile.models || []).length} 个模型` : '尚未选择模型'}</small></span>${profiles.length > 1 ? '<button type="button" class="api-remove-key" data-api-remove-profile aria-label="删除这个 Key">删除</button>' : ''}</div>
+        <div class="api-key-card-head"><span><b>${escapeHTML(profile.label || `${meta.label} Key ${index + 1}`)}</b><small>${(profile.models || []).length ? `已启用 ${(profile.models || []).length} 个模型` : '尚未选择模型'}</small></span>${profiles.length > 1 ? '<button type="button" class="api-remove-key" data-api-remove-profile aria-label="删除这个 Key">删除</button>' : ''}</div>
         <div class="api-key-fields">
+          <label class="api-profile-name"><span>API 组名</span><input type="text" class="form-control" data-api-profile-label maxlength="64" value="${escapeHTML(profile.label || `${meta.label} Key ${index + 1}`)}" autocomplete="off"></label>
           <label><span>API 地址</span><input type="url" class="form-control code-font" data-api-base-url value="${escapeHTML(profile.baseUrl || '')}" placeholder="https://your-provider.example/v1" autocomplete="off"></label>
           <label><span>API Key</span><input type="password" class="form-control code-font" data-api-key value="${escapeHTML(profile.apiKey || '')}" placeholder="sk-..." autocomplete="new-password"></label>
         </div>
@@ -5441,6 +5444,11 @@ function renderApiProviderDraft() {
       </article>
     `).join('');
 
+    list.querySelectorAll('[data-api-profile-label]').forEach(input => input.addEventListener('input', () => {
+      const card = input.closest('.api-key-card');
+      const index = profiles.findIndex(profile => profile.id === card.dataset.profileId);
+      card.querySelector('.api-key-card-head b').textContent = input.value.trim().slice(0, 64) || `${meta.label} Key ${index + 1}`;
+    }));
     list.querySelectorAll('[data-api-remove-profile]').forEach(button => button.addEventListener('click', () => {
       collectApiProviderDraftFromDom();
       const card = button.closest('.api-key-card');
@@ -5634,7 +5642,7 @@ async function saveDynamicApiConfig() {
         if (!profile.models.length) throw new Error(`${meta.label} Key ${index + 1} 尚未选择模型，请先拉取模型列表`);
         return {
           id: profile.id || `${name}-${index + 1}`,
-          label: `${meta.label} Key ${index + 1}`,
+          label: profile.label?.trim().slice(0, 64) || `${meta.label} Key ${index + 1}`,
           baseUrl: profile.baseUrl,
           apiKey: profile.apiKey,
           models: uniqueApiModels(profile.models),

@@ -2116,11 +2116,13 @@ aside.sidebar.collapsed [data-tooltip]:hover::before {
 .api-profile-list { display: grid; gap: 10px; padding: 11px; }
 .api-key-card { padding: 12px; border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; }
 .api-key-card-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
-.api-key-card-head > span { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
-.api-key-card-head b { color: #334155; font-size: .8rem; }
+.api-key-card-head > span { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex-wrap: wrap; }
+.api-key-card-head b { color: #334155; font-size: .8rem; min-width: 0; overflow-wrap: anywhere; }
 .api-key-card-head small { color: #94a3b8; font-size: .68rem; }
 .api-remove-key { border: 0; background: transparent; color: #dc2626; font-size: .7rem; cursor: pointer; }
 .api-key-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 9px; }
+.api-key-fields .api-profile-name { grid-column: 1 / -1; min-width: 0; }
+.api-key-fields .api-profile-name input { min-height: 40px; }
 .api-key-fields label > span { display: block; margin: 0 0 5px 2px; color: #64748b; font-size: .69rem; font-weight: 650; }
 .api-key-fields .form-control { height: 36px; padding: 7px 9px; font-size: .75rem; }
 .api-key-actions { display: flex; align-items: center; gap: 9px; margin-top: 10px; }

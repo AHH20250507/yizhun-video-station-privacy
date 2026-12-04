@@ -3152,6 +3152,35 @@ body.privacy-ephemeral-mode .session-save-status {
   display: flex;
 }
 
+#chatModelDropdown .pill-menu,
+#chatImageModelDropdown .pill-menu {
+  box-sizing: border-box;
+  width: min(340px, calc(100vw - 16px));
+  min-width: 0;
+  max-height: min(260px, var(--model-menu-space, 40dvh));
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: auto;
+  scrollbar-color: #8b96a5 #edf0f4;
+  animation: none;
+  touch-action: pan-y;
+}
+#chatModelDropdown .pill-menu:popover-open,
+#chatImageModelDropdown .pill-menu:popover-open { display: flex; }
+
+#chatModelDropdown .pill-menu::-webkit-scrollbar,
+#chatImageModelDropdown .pill-menu::-webkit-scrollbar { width: 10px; }
+#chatModelDropdown .pill-menu::-webkit-scrollbar-track,
+#chatImageModelDropdown .pill-menu::-webkit-scrollbar-track { background: #edf0f4; border-radius: 8px; }
+#chatModelDropdown .pill-menu::-webkit-scrollbar-thumb,
+#chatImageModelDropdown .pill-menu::-webkit-scrollbar-thumb { background: #8b96a5; border: 2px solid #edf0f4; border-radius: 8px; }
+#chatModelDropdown .pill-option,
+#chatImageModelDropdown .pill-option { flex: 0 0 auto; min-height: 44px; box-sizing: border-box; justify-content: center; }
+#chatModelDropdown .opt-name,
+#chatImageModelDropdown .opt-name { overflow-wrap: anywhere; }
+
 .pill-option {
   display: flex;
   flex-direction: column;

@@ -3974,10 +3974,54 @@ function initAppleControls() {
     if (trigger) {
       trigger.addEventListener('click', (e) => {
         e.stopPropagation();
+        const existingMenu = dropdown.querySelector('.pill-menu');
+        if (existingMenu?.matches(':popover-open')) {
+          existingMenu.hidePopover();
+          dropdown.classList.remove('open');
+          return;
+        }
         document.querySelectorAll('.apple-pill-dropdown').forEach(d => {
           if (d !== dropdown) d.classList.remove('open');
         });
         dropdown.classList.toggle('open');
+        if (dropdown.classList.contains('open') && ['chatModelDropdown', 'chatImageModelDropdown'].includes(dropdown.id)) {
+          const menu = dropdown.querySelector('.pill-menu');
+          if (menu) {
+            const rect = trigger.getBoundingClientRect();
+            const viewport = window.visualViewport;
+            const top = viewport?.offsetTop || 0;
+            const left = viewport?.offsetLeft || 0;
+            const width = viewport?.width || window.innerWidth;
+            const height = viewport?.height || window.innerHeight;
+            const above = Math.max(0, rect.top - top - 14);
+            const below = Math.max(0, top + height - rect.bottom - 14);
+            const upwards = above >= Math.min(260, below);
+            const menuHeight = Math.min(260, upwards ? above : below);
+            menu.style.setProperty('--model-menu-space', `${upwards ? above : below}px`);
+            menu.style.position = 'fixed';
+            menu.style.margin = '0';
+            menu.style.bottom = 'auto';
+            menu.style.top = upwards ? `${rect.top - 6 - menuHeight}px` : `${rect.bottom + 6}px`;
+            const menuWidth = Math.min(340, width - 16);
+            menu.style.width = `${menuWidth}px`;
+            menu.style.left = `${Math.max(left + 8, Math.min(rect.left, left + width - menuWidth - 8))}px`;
+            if (!menu.hasAttribute('popover')) {
+              menu.setAttribute('popover', 'auto');
+              menu.addEventListener('toggle', () => {
+                const open = menu.matches(':popover-open');
+                trigger.setAttribute('aria-expanded', String(open));
+                if (!open) dropdown.classList.remove('open');
+              });
+              menu.addEventListener('click', event => {
+                if (event.target.closest('.pill-option')) { menu.hidePopover(); dropdown.classList.remove('open'); }
+              }, true);
+            }
+            menu.showPopover();
+            if (upwards) menu.style.top = `${rect.top - 6 - menu.getBoundingClientRect().height}px`;
+            const selected = menu.querySelector('.pill-option.active');
+            menu.scrollTop = selected ? Math.max(0, selected.offsetTop - (menu.clientHeight - selected.offsetHeight) / 2) : 0;
+          }
+        }
       });
     }
 
@@ -4051,9 +4095,17 @@ function initAppleControls() {
     });
   }
 
-  document.addEventListener('click', () => {
-    document.querySelectorAll('.apple-pill-dropdown').forEach(d => d.classList.remove('open'));
-  });
+  const closeModelDropdowns = event => {
+    if (event?.type === 'click' && event.target.closest?.('#chatModelDropdown .pill-menu, #chatImageModelDropdown .pill-menu')) return;
+    document.querySelectorAll('.apple-pill-dropdown').forEach(d => {
+      d.classList.remove('open');
+      const menu = d.querySelector('.pill-menu');
+      if (menu?.matches(':popover-open')) menu.hidePopover();
+    });
+  };
+  document.addEventListener('click', closeModelDropdowns);
+  window.addEventListener('resize', closeModelDropdowns);
+  window.visualViewport?.addEventListener('resize', closeModelDropdowns);
 }
 
 function setCustomDropdownValue(dropdownEl, value) {

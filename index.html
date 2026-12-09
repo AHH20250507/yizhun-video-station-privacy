@@ -8,7 +8,7 @@
   <link rel="icon" type="image/png" sizes="240x290" href="assets/bear_head_icon_favicon.png?v=20260922_icon_b1">
   <link rel="alternate icon" type="image/png" href="assets/bear_head_icon_favicon.png?v=20260922_icon_b1">
   <link rel="apple-touch-icon" href="assets/bear_head_icon_favicon.png?v=20260922_icon_b1">
-  <link rel="stylesheet" href="style.css?v=scrollable_model_menu" data-page-node-id="vFPAu8LOXyrQ2FOCB82zUI">
+  <link rel="stylesheet" href="style.css?v=editable_artwork" data-page-node-id="vFPAu8LOXyrQ2FOCB82zUI">
   <link rel="preconnect" href="https://fonts.googleapis.com" data-page-node-id="Xfia0tnv9YtZFdUkpJZ6vF">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin data-page-node-id="WP5yeuZWbHTQwzCRjwHOZa">
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" data-page-node-id="wZ5nOnch8EviNWF4OX1xMi">
@@ -316,6 +316,13 @@
                 <label class="apple-param-label" for="chatImageFormatSelect">格式</label>
                 <select class="image-resolution-select" id="chatImageFormatSelect" aria-label="图片输出格式"><option value="">模型默认 / 自动</option></select>
               </div>
+
+              <div class="param-group hidden" id="chatEditableModelGroup">
+                <label class="apple-param-label" for="chatEditableModelSelect">可编辑生成模型</label>
+                <select class="image-resolution-select" id="chatEditableModelSelect" aria-label="可编辑 SVG 和 PPTX 生成模型"></select>
+                <button type="button" class="image-capability-note" title="SVG 和 PPTX 使用语言模型直接生成可编辑文字及图形，不调用生图接口，不是对普通图片的无损转换。参考图需要所选模型支持图像输入。原生 AI 导出待接入 Illustrator 转换服务。" aria-label="可编辑格式生成说明">!</button>
+              </div>
+              <div class="hidden" id="chatEditableFormatNote" role="status"></div>
 
               <div class="param-group hidden" id="chatImageCountGroup" data-page-node-id="Fa2Tt4v5f9rehokWJgrwaH">
                 <label class="apple-param-label" for="chatImageCountInput" data-page-node-id="7KiJpKANw5E5CQNAhg2cIA">生成数量</label>
@@ -1676,7 +1683,10 @@
 
   <script src="task-regeneration.js?v=api_group_model_routing"></script>
   <script src="standalone-client.js?v=api_group_model_routing"></script>
-  <script src="app.js?v=scrollable_model_menu"></script>
+  <script src="assets/vendor/pptxgen.bundle.js?v=editable_artwork"></script>
+  <script src="editable-artwork.js?v=editable_artwork"></script>
+  <script src="editable-generation.js?v=editable_artwork"></script>
+  <script src="app.js?v=editable_artwork"></script>
 
   <!-- 弹窗：📚 从提示词库选择模板导入到画布节点 -->
   <div id="modalCanvasPromptPicker" class="modal-overlay hidden" onclick="if(event.target===this) this.classList.add('hidden')" data-page-node-id="SwSSqwTwyRUuoRdeSVN5Pf">

@@ -961,6 +961,7 @@ function openLocalConversation(id) {
 }
 
 function deleteLocalConversation(id) {
+  window.EditableGeneration?.removeConversation(id);
   liveConversationMarkup.delete(id);
   const next = readLocalConversations().filter(item => item.id !== id);
   writeLocalConversations(next);
@@ -2682,6 +2683,7 @@ const SessionSystem = (() => {
 
   function rehydrateCreationDom() {
     if (!el.aiChatStream) return;
+    window.EditableGeneration?.refresh(el.aiChatStream);
     const sessionVideoTasks = activeSession?.type === 'creation' && Array.isArray(activeSession.data?.tasks)
       ? activeSession.data.tasks.filter(task => task?.taskId && (task.mediaType === 'video' || task.operation === 'video'))
       : [];
@@ -3528,6 +3530,7 @@ function syncChatImageResolutionControl(model, aspectRatio = el.chatImageAspectS
     const sameModel = select?.dataset.model === model;
     const requested = sameModel ? select?.dataset.manualValue : undefined;
     const options = field === 'resolution' ? getImageResolutionOptions('creation', model, aspectRatio) : field === 'quality' ? getImageQualityOptions('creation', model) : getImageFormatOptions('creation', model);
+    if (field === 'format') options.push({ value: 'svg', label: 'SVG（可编辑·语言模型）' }, { value: 'pptx', label: 'PPTX（可编辑·语言模型）' });
     const selected = requested === '' ? undefined : (options.find(option => option.value === requested)
       || (field !== 'format' ? options.find(option => Number.isFinite(option.rank) && option.rank > 0) : undefined));
     if (select) {
@@ -3548,6 +3551,10 @@ function syncChatImageResolutionControl(model, aspectRatio = el.chatImageAspectS
         note.textContent = '!';
         note.title = field === 'format' ? (options.some(option => option.manual) ? '手动指定输出格式，尚未确认供应商支持；不更改原模型名。' : '格式来自供应商参数或精确官方型号规格，转发兼容以供应商为准。') + 'GIF 需要动图权限，仅支持生成接口，不支持编辑接口；帧长边 512 像素（4:3 为 512×384），9 帧，每帧 200ms；这是保守客户端预设，非供应商预算保证。' : getImageCapabilityDescription(metadata, field, unknown) + (metadata[field === 'resolution' ? 'resolutionSourceUrl' : 'qualitySourceUrl'] ? '\n' + metadata[field === 'resolution' ? 'resolutionSourceUrl' : 'qualitySourceUrl'] : '');
         note.setAttribute('aria-label', note.title);
+        if (field === 'format') {
+          note.title = 'SVG／PPTX：使用已配置的语言模型直接生成可编辑文字与基础图形，不是普通图片的无损转换；AI 原生格式暂未接入。其他格式来自生图模型；GIF 使用保守小尺寸预设，供应商是否支持以实际接口为准。';
+          note.setAttribute('aria-label', note.title);
+        }
         note.hidden = false;
       }
       select.onchange = () => {
@@ -3571,6 +3578,7 @@ function syncChatImageResolutionControl(model, aspectRatio = el.chatImageAspectS
       resolutionSelect.value = '';
     }
   }
+  if (typeof window !== 'undefined' && window.EditableGeneration) result.editableModel = window.EditableGeneration.syncControls(result.output_format);
   return result;
 }
 
@@ -8029,6 +8037,10 @@ async function handleAiChatSubmit() {
       return;
     }
     if (generationMode === 'image') {
+      if (['svg', 'pptx'].includes(imageSelection?.output_format) && !imageSelection.editableModel) {
+        document.getElementById('chatEditableFormatNote').textContent = '请先在 API 设置的语言分组配置模型，或选择一个可编辑生成模型。';
+        return;
+      }
       const imageRefs = refMediaList.filter(item => item.type === 'image');
       const promptText = text || '基于所有参考图片生成一张主体和风格一致的新图片';
       appendAiUserBubble(text, imageRefs);
@@ -8388,7 +8400,7 @@ function openGeneratedImagePreview(source, title = '生成图片') {
 
 function initGeneratedImagePreview() {
   document.addEventListener('dblclick', event => {
-    const image = event.target.closest('.chat-image-result-grid img.task-image-preview, .chat-image-job-card.is-completed .chat-image-job-visual img, .multi-angle-result-media img, .canvas-pure-image img');
+    const image = event.target.closest('.chat-image-result-grid img.task-image-preview, .chat-image-job-card.is-completed .chat-image-job-visual img, .editable-artwork-preview img, .multi-angle-result-media img, .canvas-pure-image img');
     if (!image?.naturalWidth) return;
     event.preventDefault();
     event.stopPropagation();
@@ -8460,6 +8472,9 @@ async function renderChatImageCardResult(card, task, imageSources = []) {
 }
 
 async function submitChatImageGeneration(promptText, refMediaList, aspectRatio, originSessionId = null, count = 1, imageSelection = syncChatImageResolutionControl(state.apiConfig.imageModel, aspectRatio)) {
+  if (['svg', 'pptx'].includes(imageSelection?.output_format)) {
+    return window.EditableGeneration.submit({ prompt: promptText, refs: refMediaList, aspectRatio, sessionId: originSessionId, count, format: imageSelection.output_format, model: imageSelection.editableModel });
+  }
   const { model, size, resolution, quality, output_format, frame_count, frame_duration_ms } = imageSelection;
   const normalizedCount = clampImageCount(count);
   if (!model) {
@@ -8944,6 +8959,7 @@ function renderRegenerateTaskButton(taskId) {
 }
 
 async function refreshLiveConversationTaskCards(stream) {
+  window.EditableGeneration?.refresh(stream);
   for (const card of stream.querySelectorAll('[id^="task-card-"]')) {
     removeTaskWarningPanels(card);
     if (card.classList.contains('chat-image-generation-card')) cleanChatImageResponse(card);

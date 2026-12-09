@@ -2529,6 +2529,15 @@ aside.sidebar.collapsed [data-tooltip]:hover::before {
 .image-count-step:hover { border-color: var(--primary); color: var(--primary); }
 .task-credit-breakdown { margin: 8px 0; padding: 7px 9px; border-radius: 7px; background: #f8fafc; border: 1px solid #e2e8f0; color: #475569; font-size: .75rem; line-height: 1.45; }
 .chat-image-result-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.editable-artwork-card { display: grid; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--border-color); border-radius: 12px; }
+.editable-artwork-card > small { color: var(--text-muted); overflow-wrap: anywhere; }
+.editable-artwork-results { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); gap: 12px; }
+.editable-artwork-item { display: grid; align-content: start; gap: 8px; min-width: 0; }
+.editable-artwork-preview { min-width: 0; background: #f3f4f6; border-radius: 8px; overflow: hidden; }
+.editable-artwork-preview img { display: block; width: 100%; max-height: 420px; object-fit: contain; cursor: zoom-in; }
+.editable-artwork-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.editable-artwork-actions button { min-height: 40px; white-space: normal; }
+#chatEditableFormatNote { color: var(--text-muted); font-size: .75rem; max-width: 340px; }
 .chat-image-result-item { min-width: 0; padding: 8px; border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; }
 .chat-image-result-number { margin: 1px 2px 8px; color: #475569; font-size: .72rem; font-weight: 700; }
 .chat-image-result-item.is-failed { border-color: #fecaca; background: #fffafa; }

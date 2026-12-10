@@ -209,6 +209,7 @@
     return {
       id: String(profile.id || `${name}-${index + 1}`).trim(),
       label: String(profile.label || '').trim().slice(0, 64) || `${PROVIDER_LABELS[name] || name} Key ${index + 1}`,
+      imageProtocol: ['oai', 'gemini', 'async'].includes(profile.imageProtocol) ? profile.imageProtocol : '',
       baseUrl: normalizeBaseUrl(profile.baseUrl || ''),
       apiKey: String(profile.apiKey || '').trim(),
       models: uniqueModels(profile.models),
@@ -410,7 +411,102 @@
     const base = normalizeBaseUrl(baseUrl);
     const suffix = String(path || '').startsWith('/') ? String(path) : `/${path}`;
     if (/\/v1$/i.test(base) && /^\/v1\//i.test(suffix)) return `${base}${suffix.slice(3)}`;
+    if (/\/v1$/i.test(base) && /^\/v1beta\//i.test(suffix)) return `${base.slice(0, -3)}${suffix}`;
+    if (/\/v1beta$/i.test(base) && /^\/v1beta\//i.test(suffix)) return `${base}${suffix.slice(7)}`;
     return `${base}${suffix}`;
+  }
+
+  function imageProtocolFor(provider, model) {
+    if (['oai', 'gemini', 'async'].includes(provider.imageProtocol)) return provider.imageProtocol;
+    const host = new URL(provider.baseUrl).hostname.toLowerCase();
+    if (host === 'ai666.live') {
+      if (model === 'midjourney') return 'async';
+      if (/^(?:nano-banana(?:-(?:2(?:\.1)?|3|pro))?|gemini-(?:nano-banana-2\.1|[23](?:\.\d)?-(?:pro|flash|flash-lite)-image(?:-preview)?))$/.test(model)) return 'gemini';
+    }
+    if (host === 'generativelanguage.googleapis.com') return 'gemini';
+    return 'oai';
+  }
+
+  async function geminiImagePart(value, signal) {
+    signal?.throwIfAborted();
+    if (typeof value === 'object') value = value?.reference || value?.url || value?.source || (value?.mediaId ? `media://${value.mediaId}` : '');
+    if (typeof value !== 'string' || !value) throw new Error('Gemini 参考图片已失效，请重新上传');
+    let blob;
+    if (value.startsWith('media://')) {
+      const media = await dbGet('media', value.slice(8));
+      if (!media) throw new Error('Gemini 参考图片已失效，请重新上传');
+      blob = media.blob;
+      if (!blob) value = media.dataUrl || '';
+    }
+    if (!blob && /^data:image\/(?:png|jpeg|webp|gif);base64,/i.test(value)) {
+      if (value.length > 56 * 1024 * 1024) throw new Error('Gemini 单张参考图超过40MiB');
+      const match = value.match(/^data:(image\/(?:png|jpeg|webp|gif));base64,([A-Za-z0-9+/=\s]+)$/i);
+      if (!match) throw new Error('Gemini 参考图 base64 无效');
+      return { inlineData: { mimeType: match[1].toLowerCase(), data: match[2].replace(/\s/g, '') } };
+    }
+    if (!blob) {
+      let parsed;
+      try { parsed = new URL(value); } catch { throw new Error('Gemini 参考图片地址无效'); }
+      if (!['https:', 'blob:'].includes(parsed.protocol) && !(parsed.protocol === 'http:' && ['localhost', '127.0.0.1'].includes(parsed.hostname))) throw new Error('Gemini 参考图片使用了不安全协议');
+      const response = await fetch(value, { signal, credentials: 'omit', mode: 'cors' });
+      if (!response.ok) throw new Error(`读取 Gemini 参考图片失败 HTTP ${response.status}`);
+      if (Number(response.headers?.get('content-length')) > 40 * 1024 * 1024) throw new Error('Gemini 单张参考图超过40MiB');
+      blob = await response.blob();
+    }
+    signal?.throwIfAborted();
+    if (!/^image\/(png|jpeg|webp|gif)$/i.test(blob.type) || blob.size > 40 * 1024 * 1024) throw new Error('Gemini 参考图需为PNG/JPEG/WebP/GIF且不超过40MiB');
+    const dataUrl = await blobToDataUrl(blob);
+    signal?.throwIfAborted();
+    return { inlineData: { mimeType: blob.type, data: dataUrl.slice(dataUrl.indexOf(',') + 1) } };
+  }
+
+  async function prepareGeminiImageInput(input, signal) {
+    if (input.size && input.size !== 'auto') throw new Error('Gemini 原生接口不接受独立像素尺寸，请使用比例和分辨率档位，未提交生成');
+    if (input.mask) throw new Error('Gemini 原生接口不支持蒙版字段，未提交生成');
+    if (input.output_format && input.output_format !== 'png') throw new Error('Gemini 原生生图当前仅支持自动格式或PNG，请更改格式后提交');
+    const refs = input.images || (input.image ? [input.image] : []);
+    if (!Array.isArray(refs) || refs.length > 14) throw new Error('Gemini 参考图最多14张');
+    const parts = [];
+    let total = 0;
+    for (const value of refs) {
+      const part = await geminiImagePart(value, signal);
+      total += part.inlineData.data.length;
+      if (total > 56 * 1024 * 1024) throw new Error('Gemini 参考图合计超过40MiB，请减少图片');
+      parts.push(part);
+    }
+    return { ...input, _geminiParts: parts };
+  }
+
+  async function submitProviderImage(provider, model, prompt, input, signal) {
+    const protocol = provider.imageProtocol;
+    if (protocol !== 'gemini') {
+      return providerRequest(provider, protocol === 'async' ? '/v1/image/generations' : provider.createPath, {
+        method: 'POST', body: JSON.stringify({ model, prompt, ...input, n: 1 }), signal
+      });
+    }
+    const imageConfig = {};
+    if (input.aspect_ratio && input.aspect_ratio !== 'auto') imageConfig.aspectRatio = input.aspect_ratio;
+    if (input.resolution && input.resolution !== 'auto') imageConfig.imageSize = input.resolution === '512px' || input.resolution === '0.5K' ? '512' : input.resolution;
+    const output = await providerRequest(provider, `/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST', headers: { Authorization: undefined, 'x-goog-api-key': provider.apiKey }, signal,
+      body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: prompt }, ...(input._geminiParts || [])] }],
+        generationConfig: { responseModalities: ['IMAGE'], ...(Object.keys(imageConfig).length ? { imageConfig } : {}) } })
+    });
+    const data = [];
+    for (const candidate of output?.candidates || []) {
+      for (const part of candidate.content?.parts || []) {
+        if (part.thought) continue;
+        const inline = part.inlineData || part.inline_data;
+        if (inline?.data && /^image\/(png|jpeg|webp|gif)$/i.test(inline.mimeType || inline.mime_type || '')) {
+          data.push({ url: `data:${inline.mimeType || inline.mime_type};base64,${inline.data}` });
+        }
+      }
+    }
+    if (!data.length) {
+      const reason = output?.promptFeedback?.blockReason || output?.candidates?.[0]?.finishReason || output?.error?.message || 'NO_IMAGE';
+      throw new Error(`Gemini 未返回图片：${reason}`);
+    }
+    return compactImageOutput({ data, usageMetadata: output.usageMetadata });
   }
 
   function providerFor(operation) {
@@ -465,14 +561,16 @@
       else options.signal.addEventListener('abort', externalAbortHandler, { once: true });
     }
     try {
+      const headers = {
+        Authorization: `Bearer ${provider.apiKey}`,
+        ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+        ...(options.headers || {})
+      };
+      for (const key of Object.keys(headers)) if (headers[key] === undefined) delete headers[key];
       const response = await fetch(joinUrl(provider.baseUrl, path), {
         ...options,
         signal: controller.signal,
-        headers: {
-          Authorization: `Bearer ${provider.apiKey}`,
-          ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
-          ...(options.headers || {})
-        }
+        headers
       });
       const raw = await response.text();
       let body = null;
@@ -593,7 +691,8 @@
 
   function imageJobFromOutput(output, index) {
     compactImageOutput(output);
-    const providerStatus = statusOf(output);
+    const applicationFailure = output?.code !== undefined && output.code !== 'success' && output.code !== 0 && output.code !== '0';
+    const providerStatus = applicationFailure ? 'failed' : statusOf(output);
     const providerTaskId = providerTaskIdOf(output);
     if (isFailure(providerStatus)) {
       return {
@@ -601,7 +700,7 @@
         status: providerStatus.startsWith('cancel') ? 'canceled' : 'failed',
         providerTaskId,
         output,
-        errorMessage: output?.error?.message || output?.message || `供应商返回失败状态：${providerStatus}`
+        errorMessage: output?.data?.fail_reason || output?.fail_reason || output?.error?.message || output?.message || `供应商返回失败状态：${providerStatus}`
       };
     }
     if (hasOutput('image', output)) return { index, status: 'completed', providerTaskId, output, errorMessage: null };
@@ -764,13 +863,15 @@
     return () => signal?.removeEventListener('abort', onAbort);
   }
 
-  async function createGeneration({ mode = 'creation', operation, model, apiProfileId = '', prompt = '', input = {}, duration = 1, count = 1, requestId, signal, onProgress, regenerationRefs }) {
+  async function createGeneration({ mode = 'creation', operation, model, apiProfileId = '', imageProtocol = '', prompt = '', input = {}, duration = 1, count = 1, requestId, signal, onProgress, regenerationRefs }) {
     // Resolve the selected API group before awaiting; never send the local selection key upstream.
     const provider = configuredProvider(operation, model, apiProfileId);
     model = model || provider.model;
+    if (operation === 'image') provider.imageProtocol = imageProtocolFor({ ...provider, imageProtocol: imageProtocol || provider.imageProtocol }, provider.model);
     const task = {
       id: uid(), requestId: requestId || uid('request_'), mode, operation, model,
       apiProfileId: provider.profileId || '', providerModel: provider.model,
+      ...(operation === 'image' ? { imageProtocol: provider.imageProtocol } : {}),
       status: 'running', reservedCredits: 0, consumedCredits: 0, providerTaskId: null,
       prompt, input: clone(input), output: {}, errorMessage: null,
       createdAt: nowIso(), updatedAt: nowIso(), finishedAt: null
@@ -779,7 +880,7 @@
       const refs = regenerationRefs || ['images', 'videos', 'audios'].flatMap((key, typeIndex) =>
         (input[key] || []).map(value => ({ type: ['image', 'video', 'audio'][typeIndex], reference: typeof value === 'string' ? value : (value.reference || value.url || value.source), url: typeof value === 'string' && !value.startsWith('media://') ? value : '' }))
       ).map((item, index) => ({ ...item, tag: `@图${index + 1}` }));
-      regenerationSnapshots.set(task.id, window.TaskRegeneration.capture({ mode, operation, model, apiProfileId: provider.profileId || '', prompt, input, duration, count }, refs));
+      regenerationSnapshots.set(task.id, window.TaskRegeneration.capture({ mode, operation, model, apiProfileId: provider.profileId || '', imageProtocol: provider.imageProtocol, prompt, input, duration, count }, refs));
     }
     const stopWatching = watchGenerationCancellation(task, signal);
     await saveTask(task);
@@ -796,7 +897,8 @@
         }
       }
       if (['image', 'video'].includes(operation)) window.TaskRegeneration.validate(regenerationSnapshots.get(task.id));
-      const prepared = await prepareProviderInput(input, provider);
+      const prepared = operation === 'image' && provider.imageProtocol === 'gemini'
+        ? await prepareGeminiImageInput(input, signal) : await prepareProviderInput(input, provider);
       throwIfGenerationCanceled(task, signal);
       const requestedImageCount = operation === 'image' ? Math.min(10, Math.max(1, Number(prepared.n) || Number(count) || 1)) : 1;
       if (operation === 'image' && requestedImageCount > 1) {
@@ -823,11 +925,7 @@
             let job;
             try {
               // 部分 OpenAI 兼容图片服务会忽略 n>1。拆成独立的 n=1 请求，确保每个模型都能可靠批量生成。
-              const output = await providerRequest(provider, provider.createPath, {
-                method: 'POST',
-                body: JSON.stringify({ model, prompt, ...prepared, n: 1 }),
-                signal
-              });
+              const output = await submitProviderImage(provider, model, prompt, prepared, signal);
               throwIfGenerationCanceled(task, signal);
               job = imageJobFromOutput(output, index);
             } catch (error) {
@@ -862,14 +960,16 @@
           ? { model, prompt, n: Number(prepared.n) || Number(count) || 1, ...prepared }
           : { model, messages: prepared.messages || [{ role: 'user', content: prompt }], stream: false, temperature: prepared.temperature ?? 0.7, ...prepared };
       const path = operation === 'video' ? provider.createPath : operation === 'image' ? provider.createPath : provider.createPath;
-      const output = await providerRequest(provider, path, { method: 'POST', body: JSON.stringify(body), signal });
+      const output = operation === 'image'
+        ? await submitProviderImage(provider, model, prompt, prepared, signal)
+        : await providerRequest(provider, path, { method: 'POST', body: JSON.stringify(body), signal });
       throwIfGenerationCanceled(task, signal);
       const providerStatus = statusOf(output);
       task.providerTaskId = providerTaskIdOf(output);
       task.output = operation === 'image' ? compactImageOutput(output) : output;
       if (isFailure(providerStatus)) {
         task.status = providerStatus.startsWith('cancel') ? 'canceled' : 'failed';
-        task.errorMessage = output?.error?.message || output?.message || `供应商返回失败状态：${providerStatus}`;
+        task.errorMessage = output?.data?.fail_reason || output?.fail_reason || output?.error?.message || output?.message || `供应商返回失败状态：${providerStatus}`;
         task.finishedAt = nowIso();
       } else if (hasOutput(operation, output) || isSuccess(providerStatus)) {
         if (!hasOutput(operation, output)) throw new Error(`供应商返回完成状态，但没有可识别的${operation === 'video' ? '视频' : operation === 'image' ? '图片' : '文本'}结果`);
@@ -910,7 +1010,7 @@
     const stopWatching = watchGenerationCancellation(task, signal);
     try {
       const provider = configuredProvider(task.operation, task.providerModel || task.model, task.apiProfileId);
-      const pathTemplate = provider.pollPath || (task.operation === 'video' ? '/v1/videos/{id}' : '/v1/image/generations/{id}');
+      const pathTemplate = task.imageProtocol === 'async' ? '/v1/image/generations/{id}' : provider.pollPath || (task.operation === 'video' ? '/v1/videos/{id}' : '/v1/image/generations/{id}');
       if (task.operation === 'image' && Array.isArray(task.providerJobs) && task.providerJobs.length) {
         try {
           const pendingJobs = task.providerJobs.filter(job => !terminal.has(job.status));
@@ -946,11 +1046,12 @@
       try {
         const output = await providerRequest(provider, pathTemplate.replaceAll('{id}', encodeURIComponent(task.providerTaskId)), { method: 'GET', signal, timeoutMs: 90000 });
         throwIfGenerationCanceled(task, signal);
-        const providerStatus = statusOf(output);
+        const applicationFailure = task.operation === 'image' && output?.code !== undefined && output.code !== 'success' && output.code !== 0 && output.code !== '0';
+        const providerStatus = applicationFailure ? 'failed' : statusOf(output);
         task.output = task.operation === 'image' ? compactImageOutput(output) : output;
         if (isFailure(providerStatus)) {
           task.status = providerStatus.startsWith('cancel') ? 'canceled' : 'failed';
-          task.errorMessage = output?.error?.message || output?.message || '供应商生成失败';
+          task.errorMessage = output?.data?.fail_reason || output?.fail_reason || output?.error?.message || output?.message || '供应商生成失败';
           task.finishedAt = nowIso();
         } else if (hasOutput(task.operation, output) || isSuccess(providerStatus)) {
           if (!hasOutput(task.operation, output)) throw new Error('供应商报告任务完成，但没有返回可识别的结果地址');
@@ -1078,6 +1179,7 @@
       const metadata = profile?.modelMetadata?.[model] || provider.modelMetadata?.[model] || {};
       return {
         ...(provider === config.image ? withOfficialImageSpecifications(model, metadata) : metadata),
+        ...(provider === config.image && typeof imageProtocolFor === 'function' ? { imageProtocol: imageProtocolFor({ ...provider, ...profile }, model) } : {}),
         providerModel: model,
         apiGroupId: profile?.id || '',
         apiGroupName: profile?.label || ''

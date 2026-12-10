@@ -6,7 +6,7 @@
   const mediaKeys = { image: 'images', video: 'videos', audio: 'audios' };
   function capture(request, refMediaList = []) {
     const saved = {};
-    for (const key of ['mode', 'operation', 'model', 'apiProfileId', 'prompt', 'input', 'duration', 'count']) {
+    for (const key of ['mode', 'operation', 'model', 'apiProfileId', 'imageProtocol', 'prompt', 'input', 'duration', 'count']) {
       if (request[key] !== undefined) saved[key] = clone(request[key]);
     }
     const refs = refMediaList.map(item => {

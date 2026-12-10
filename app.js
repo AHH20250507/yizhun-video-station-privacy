@@ -3433,6 +3433,7 @@ function getImageResolutionOptions(mode, model, aspectRatio) {
   return values.flatMap(value => {
     const pixels = value.match(/^(\d+)\s*[x×]\s*(\d+)$/i);
     if (pixels) {
+      if (metadata.imageProtocol === 'gemini') return [];
       const width = Number(pixels[1]);
       const height = Number(pixels[2]);
       // Allow integer-rounded dimensions, never substitute another orientation/ratio.
@@ -3447,6 +3448,7 @@ function getImageResolutionOptions(mode, model, aspectRatio) {
 
 function getImageQualityOptions(mode, model) {
   const metadata = getServerModels(mode, 'image').find(item => item.model === model)?.metadata || {};
+  if (metadata.imageProtocol === 'gemini') return [];
   const ranks = { low: 1, standard: 2, medium: 2, high: 3, hd: 3, xhigh: 4, max: 5 };
   const preferHigh = mode === 'canvas' && /(?:^|[-_\s])(?:gemini|nano[-_\s]*banana)(?:$|[-_\s])/i.test(String(metadata.providerModel || model));
   const values = (Array.isArray(metadata.qualities) ? metadata.qualities : []).filter(value => typeof value === 'string' && value.trim() && value.length <= 64);
@@ -3480,6 +3482,7 @@ function getGifGenerationSettings(aspectRatio = '16:9') {
 
 function getImageFormatOptions(mode, model) {
   const metadata = getServerModels(mode, 'image').find(item => item.model === model)?.metadata || {};
+  if (metadata.imageProtocol === 'gemini') return [{ value: 'png', label: 'PNG' }];
   model = metadata.providerModel || model;
   const officialGif = ['gpt-image-2.6-flare', 'gpt-image-2.6-sunburst'].includes(model);
   const officialRaster = ['gpt-image-2', 'gpt-image-2.5-flare', 'gpt-image-2.5-sunburst'].includes(model);
@@ -5447,6 +5450,7 @@ function createApiProviderDraft() {
     let profiles = Array.isArray(provider.profiles) ? provider.profiles.map((profile, index) => ({
       id: profile.id || `${name}-${index + 1}`,
       label: profile.label || `${API_PROVIDER_UI_META[name].label} Key ${index + 1}`,
+      imageProtocol: profile.imageProtocol || '',
       baseUrl: profile.baseUrl || '',
       apiKey: profile.apiKey || '',
       models: uniqueApiModels(profile.models),
@@ -5478,6 +5482,7 @@ function collectApiProviderDraftFromDom() {
         ...previous,
         id: card.dataset.profileId,
         label: card.querySelector('[data-api-profile-label]')?.value.trim().slice(0, 64) || `${API_PROVIDER_UI_META[name].label} Key ${index + 1}`,
+        imageProtocol: name === 'image' ? (card.querySelector('[data-api-image-protocol]')?.value || '') : '',
         baseUrl: card.querySelector('[data-api-base-url]')?.value.trim() || '',
         apiKey: card.querySelector('[data-api-key]')?.value.trim() || '',
         models: uniqueApiModels(models),
@@ -5507,6 +5512,7 @@ function renderApiProviderDraft() {
         <div class="api-key-card-head"><span><b>${escapeHTML(profile.label || `${meta.label} Key ${index + 1}`)}</b><small>${(profile.models || []).length ? `已启用 ${(profile.models || []).length} 个模型` : '尚未选择模型'}</small></span>${profiles.length > 1 ? '<button type="button" class="api-remove-key" data-api-remove-profile aria-label="删除这个 Key">删除</button>' : ''}</div>
         <div class="api-key-fields">
           <label class="api-profile-name"><span>API 组名</span><input type="text" class="form-control" data-api-profile-label maxlength="64" value="${escapeHTML(profile.label || `${meta.label} Key ${index + 1}`)}" autocomplete="off"></label>
+          ${name === 'image' ? `<label class="api-profile-name"><span>图片接口协议</span><select class="form-control" data-api-image-protocol aria-label="图片接口协议">${[['', '自动（按供应商和模型）'], ['gemini', 'Gemini 原生'], ['async', '异步图片接口'], ['oai', 'OpenAI 同步兼容']].map(([value, label]) => `<option value="${value}" ${value === (profile.imageProtocol || '') ? 'selected' : ''}>${label}</option>`).join('')}</select></label>` : ''}
           <label><span>API 地址</span><input type="url" class="form-control code-font" data-api-base-url value="${escapeHTML(profile.baseUrl || '')}" placeholder="https://your-provider.example/v1" autocomplete="off"></label>
           <label><span>API Key</span><input type="password" class="form-control code-font" data-api-key value="${escapeHTML(profile.apiKey || '')}" placeholder="sk-..." autocomplete="new-password"></label>
         </div>
@@ -5714,6 +5720,7 @@ async function saveDynamicApiConfig() {
         return {
           id: profile.id || `${name}-${index + 1}`,
           label: profile.label?.trim().slice(0, 64) || `${meta.label} Key ${index + 1}`,
+          imageProtocol: name === 'image' ? (profile.imageProtocol || '') : '',
           baseUrl: profile.baseUrl,
           apiKey: profile.apiKey,
           models: uniqueApiModels(profile.models),

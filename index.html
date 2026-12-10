@@ -257,7 +257,7 @@
                   <div class="pill-menu" data-page-node-id="pa1TExTFw98ROTD8wtBwu9">
                     <div class="pill-option active" data-value="sora-v3-2.5-720p-per-second" data-page-node-id="zyJLWPxgjMaZKr5RyJYQGZ">
                       <span class="opt-name" data-page-node-id="UixNlhVLWqgh4fT5KoCqNf">Sora v3 2.5 720p 按秒</span>
-                      <span class="opt-sub" data-page-node-id="36YoZCS99of4NzyrIQxoqN">sora-v3-2.5-720p-per-second，支持 4–30 秒</span>
+                      <span class="opt-sub" data-page-node-id="36YoZCS99of4NzyrIQxoqN">sora-v3-2.5-720p-per-second，时长以供应商模型为准</span>
                     </div>
                   </div>
                   <input type="hidden" id="chatModelSelect" value="sora-v3-2.5-720p-per-second" data-page-node-id="En6UtJMxi7YTeqVi0kgbg2">
@@ -362,9 +362,9 @@
                   <button type="button" class="segment-btn" data-value="10" data-page-node-id="7sChlIp0n99JAozlZ2AjHr">10s</button>
                   <button type="button" class="segment-btn" data-value="15" data-page-node-id="tYQ0KlMJWFP89Z3U0kJ8qI">15s</button>
                 </div>
-                <div class="video-duration-slider" id="chatCustomDurationControl" title="输入 4–30 秒；实际支持范围以供应商模型为准" data-page-node-id="BTlPcH5YBfH5r9bABb9FpG">
+                <div class="video-duration-slider" id="chatCustomDurationControl" title="自由输入正整数秒数；实际支持时长以供应商模型为准" data-page-node-id="BTlPcH5YBfH5r9bABb9FpG">
                   <div class="video-duration-input-box" data-page-node-id="CHERF5pDpz4IWwdxCbdtsE">
-                    <input type="text" id="chatCustomDurationInput" value="5" inputmode="numeric" pattern="[0-9]*" maxlength="2" aria-label="自定义视频时长" data-page-node-id="QPfnCUyxeQDOGIAOoyd8Vz">
+                    <input type="text" id="chatCustomDurationInput" value="5" inputmode="numeric" pattern="[0-9]*" aria-label="自定义视频时长" data-page-node-id="QPfnCUyxeQDOGIAOoyd8Vz">
                     <span data-page-node-id="p8njxts7Q4kRszFWMdrtsP">秒</span>
                   </div>
 
@@ -1686,7 +1686,7 @@
   <script src="assets/vendor/pptxgen.bundle.js?v=editable_artwork"></script>
   <script src="editable-artwork.js?v=editable_artwork"></script>
   <script src="editable-generation.js?v=editable_artwork"></script>
-  <script src="app.js?v=native_image_protocols"></script>
+  <script src="app.js?v=unrestricted_video_duration"></script>
 
   <!-- 弹窗：📚 从提示词库选择模板导入到画布节点 -->
   <div id="modalCanvasPromptPicker" class="modal-overlay hidden" onclick="if(event.target===this) this.classList.add('hidden')" data-page-node-id="SwSSqwTwyRUuoRdeSVN5Pf">

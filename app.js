@@ -3401,10 +3401,9 @@ const CHAT_IMAGE_SIZE_BY_ASPECT = Object.freeze({
   '3:4': '768x1024'
 });
 
-function clampVideoDuration(value, min = 4, max = 30, fallback = 5) {
-  const parsed = parseInt(value, 10);
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.min(max, Math.max(min, parsed));
+function clampVideoDuration(value, fallback = 5) {
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : fallback;
 }
 
 function syncChatDurationControl(model, requestedDuration) {
@@ -3412,7 +3411,7 @@ function syncChatDurationControl(model, requestedDuration) {
   const customControl = document.getElementById('chatCustomDurationControl');
   const customInput = document.getElementById('chatCustomDurationInput');
   const hiddenInput = document.getElementById('chatDurationSelect');
-  const duration = clampVideoDuration(requestedDuration, 4, 30, 5);
+  const duration = clampVideoDuration(requestedDuration, 5);
   if (durationSegment) durationSegment.classList.add('hidden');
   if (customControl) customControl.classList.remove('hidden');
   if (customInput) customInput.value = String(duration);
@@ -4083,9 +4082,9 @@ function initAppleControls() {
     if (!shouldClamp && source === customDurationInput) {
       if (rawValue === '') return;
       const parsed = parseInt(rawValue, 10);
-      if (!Number.isFinite(parsed) || parsed < 4 || parsed > 30) return;
+      if (!Number.isSafeInteger(parsed) || parsed < 1) return;
     }
-    const value = clampVideoDuration(rawValue, 4, 30, 5);
+    const value = clampVideoDuration(rawValue, 5);
     if (customDurationInput) customDurationInput.value = String(value);
 
     const hiddenInput = document.getElementById('chatDurationSelect');
@@ -5404,12 +5403,12 @@ function parseBaseDomain(inputUrl) {
 
 function syncApiConfigDurationInput(model, duration) {
   if (!el.cfgDefaultDuration) return;
-  el.cfgDefaultDuration.min = '4';
-  el.cfgDefaultDuration.max = '30';
+  el.cfgDefaultDuration.min = '1';
+    el.cfgDefaultDuration.removeAttribute('max');
   el.cfgDefaultDuration.step = '1';
-  el.cfgDefaultDuration.value = String(clampVideoDuration(duration, 4, 30, 15));
+  el.cfgDefaultDuration.value = String(clampVideoDuration(duration, 15));
   const hint = document.getElementById('cfgDefaultDurationHint');
-  if (hint) hint.textContent = '可输入 4–30 秒；实际可用时长以供应商模型为准';
+  if (hint) hint.textContent = '可自由输入正整数秒数；实际可用时长以供应商模型为准';
 }
 
 function normalizedProviderMetadata(operation) {
@@ -5772,7 +5771,7 @@ async function saveApiConfig() {
   if (window.STANDALONE_MODE) return saveDynamicApiConfig();
   const model = el.cfgDefaultModel.value;
   const requestedDuration = parseInt(el.cfgDefaultDuration?.value || state.apiConfig.duration || 15, 10);
-  const duration = clampVideoDuration(requestedDuration, 4, 30, 15);
+  const duration = clampVideoDuration(requestedDuration, 15);
   const llmModelName = el.cfgLlmModelName?.value.trim() || 'gpt-5.6-sol';
   const primaryImageModels = parseImageModelList(el.cfgImageModel?.value, DEFAULT_PRIMARY_IMAGE_MODELS);
   const image2ImageModels = parseImageModelList(el.cfgImage2Models?.value, DEFAULT_IMAGE2_IMAGE_MODELS);
@@ -5894,7 +5893,7 @@ function applyApiConfigToChatUI() {
   }
   if (chatModelSelect) chatModelSelect.value = savedModel;
 
-  // 2. 根据模型切换固定时长或 4–30 秒自定义时长控件
+  // 2. 保留用户自定义时长，不按模型或编辑器范围截断
   const normalizedDuration = syncChatDurationControl(savedModel, savedDuration);
   if (state.apiConfig) state.apiConfig.duration = normalizedDuration;
 
@@ -6014,7 +6013,7 @@ async function apiSubmitVideo(prompt, options = {}) {
   const mode = options.mode || 'creation';
   const model = options.model || state.apiConfig.model || DEFAULT_VIDEO_MODEL;
   const requestedDuration = parseInt(options.duration || state.apiConfig.duration || '15', 10);
-  const duration = clampVideoDuration(requestedDuration, 4, 30, 5);
+  const duration = clampVideoDuration(requestedDuration, 5);
   const resolution = normalizeVideoResolution(options.resolution, '720p');
   const input = {
     duration,
@@ -8020,7 +8019,7 @@ async function handleAiChatSubmit() {
     ? syncChatImageResolutionControl(getPreferredServerModel('creation', 'image', state.apiConfig.imageModel), imageAspectRatio)
     : null;
   const imageCount = clampImageCount(el.chatImageCountInput?.value || state.chatImageCount || 1);
-  const duration = clampVideoDuration(el.chatDurationSelect.value, 4, 30, 5);
+  const duration = clampVideoDuration(el.chatDurationSelect.value, 5);
   if (!text && refMediaList.length === 0) {
     showToast('请在底部输入框写入场景描述或拖入参考媒体');
     return;
@@ -14522,7 +14521,7 @@ async function runCanvasVideoGeneration(nodeId) {
   node.model = model;
   const aspectRatio = node.aspect || '16:9';
   const requestedDuration = parseInt(node.duration || 15, 10);
-  const duration = clampVideoDuration(requestedDuration, 4, 30, 5);
+  const duration = clampVideoDuration(requestedDuration, 5);
   node.duration = duration;
   const options = {
     model,
@@ -15062,7 +15061,7 @@ function renderCanvasVideoNodeComposer(node, inputControlHtml, isGenerating) {
         <button type="button" class="pill-opt ${node.aspect === '1:1' ? 'active' : ''}" onclick="onCanvasVideoNodeParamChange('${node.id}', 'aspect', '1:1')">1:1</button>
       </div></div>
       <div class="canvas-composer-setting-group"><span>时长</span>
-        <div class="canvas-video-duration-slider"><div class="canvas-video-duration-input-box" title="输入 4–30 秒整数"><input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" aria-label="视频时长秒数" value="${durationSpec.value}" oninput="this.value=sanitizeVideoDurationInput(this.value); syncCanvasVideoDurationControl('${node.id}', this.value, 'number', false)" onchange="syncCanvasVideoDurationControl('${node.id}', this.value, 'number', true)" onblur="syncCanvasVideoDurationControl('${node.id}', this.value, 'number', true)"><span>秒</span></div></div>
+        <div class="canvas-video-duration-slider"><div class="canvas-video-duration-input-box" title="自由输入正整数秒数；实际支持时长以供应商模型为准"><input type="text" inputmode="numeric" pattern="[0-9]*" aria-label="视频时长秒数" value="${durationSpec.value}" oninput="this.value=sanitizeVideoDurationInput(this.value); syncCanvasVideoDurationControl('${node.id}', this.value, 'number', false)" onchange="syncCanvasVideoDurationControl('${node.id}', this.value, 'number', true)" onblur="syncCanvasVideoDurationControl('${node.id}', this.value, 'number', true)"><span>秒</span></div></div>
       </div>
     </div>
     <div class="canvas-composer-toolbar">
@@ -15400,8 +15399,8 @@ function renderCanvasNodesAndLines() {
               <div class="canvas-video-control-row">
                 <span class="canvas-video-control-label">时长</span>
                 <div class="canvas-video-duration-slider" onmousedown="event.stopPropagation()" onclick="event.stopPropagation()" onwheel="event.stopPropagation()">
-                  <div class="canvas-video-duration-input-box" title="输入 4–30 秒整数">
-                    <input type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" value="${durationSpec.value}" aria-label="视频时长秒数" oninput="this.value=sanitizeVideoDurationInput(this.value); syncCanvasVideoDurationControl('${node.id}', this.value, 'number', false)" onchange="syncCanvasVideoDurationControl('${node.id}', this.value, 'number', true)" onblur="syncCanvasVideoDurationControl('${node.id}', this.value, 'number', true)">
+                  <div class="canvas-video-duration-input-box" title="自由输入正整数秒数；实际支持时长以供应商模型为准">
+                    <input type="text" inputmode="numeric" pattern="[0-9]*" value="${durationSpec.value}" aria-label="视频时长秒数" oninput="this.value=sanitizeVideoDurationInput(this.value); syncCanvasVideoDurationControl('${node.id}', this.value, 'number', false)" onchange="syncCanvasVideoDurationControl('${node.id}', this.value, 'number', true)" onblur="syncCanvasVideoDurationControl('${node.id}', this.value, 'number', true)">
                     <span>秒</span>
                   </div>
 
@@ -17426,7 +17425,7 @@ function sanitizeVideoDurationInput(value) {
 }
 
 function getCanvasVideoDurationSpec(model, rawValue) {
-  return { min: 4, max: 30, step: 1, value: clampVideoDuration(rawValue, 4, 30, 5) };
+  return { min: 1, step: 1, value: clampVideoDuration(rawValue, 5) };
 }
 
 function syncCanvasVideoDurationControl(nodeId, rawValue, sourceType, commit) {

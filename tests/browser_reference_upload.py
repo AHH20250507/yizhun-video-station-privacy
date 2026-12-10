@@ -35,6 +35,9 @@ class ReferenceUploadUI(unittest.TestCase):
         self.context = self.browser.new_context(viewport={'width': 1200, 'height': 900})
         self.page = self.context.new_page()
         self.page.set_default_timeout(5000)
+        self.page.set_default_navigation_timeout(30000)
+        parsed = urlparse(self.origin)
+        self.cors_origin = f'{parsed.scheme}://{parsed.netloc}'
         self.errors = []
         self.held = []
         self.page.on('pageerror', lambda e: self.errors.append(str(e)))
@@ -228,7 +231,7 @@ class ReferenceUploadUI(unittest.TestCase):
         supplier_requests = []
         def supplier_route(route):
             if route.request.method == 'OPTIONS':
-                route.fulfill(status=204, headers={'access-control-allow-origin':self.origin,'access-control-allow-methods':'POST','access-control-allow-headers':'authorization'})
+                route.fulfill(status=204, headers={'access-control-allow-origin':self.cors_origin,'access-control-allow-methods':'POST','access-control-allow-headers':'authorization'})
             else:
                 supplier_requests.append(route)
         self.context.route('https://blocked.test/**', supplier_route)
@@ -248,7 +251,7 @@ class ReferenceUploadUI(unittest.TestCase):
         expect(self.page.locator('.ref-media-upload-card progress')).to_have_attribute('value','17')
         self.page.evaluate("() => supplierXHR.upload.dispatchEvent(new ProgressEvent('progress',{lengthComputable:true,loaded:100,total:100}))")
         expect(self.page.locator('.ref-media-upload-card')).to_contain_text('供应商处理中')
-        supplier_requests.pop().fulfill(status=200, headers={'access-control-allow-origin':self.origin}, json={'url':'https://cdn.example.test/reference.mp4'})
+        supplier_requests.pop().fulfill(status=200, headers={'access-control-allow-origin':self.cors_origin}, json={'url':'https://cdn.example.test/reference.mp4'})
         self.page.wait_for_function('() => state.chatRefMediaList.length===1')
         expect(self.page.locator('#aiRefMediaList')).to_contain_text('上传完成')
         actual = self.page.evaluate("async () => Array.from(new Uint8Array(await (await BackendClient.fetchMediaBlob(state.chatRefMediaList[0].mediaId)).arrayBuffer()))")

@@ -3924,6 +3924,7 @@ function syncChatGenerationMode(mode, options = {}) {
   if (updatePrice) updateCreationPricePreview();
 
   if (isImageMode) {
+    if (typeof cancelIncompatibleChatReferenceUploads === 'function') cancelIncompatibleChatReferenceUploads();
     const removedCount = state.chatRefMediaList.filter(item => item.type !== 'image').length;
     if (removedCount > 0) {
       state.chatRefMediaList = state.chatRefMediaList.filter(item => item.type === 'image');
@@ -5962,10 +5963,11 @@ function fileToDataURL(file) {
   });
 }
 
-async function apiUploadMedia(file, onProgress = null) {
+async function apiUploadMedia(file, onProgress = null, options = {}) {
   if (!file) throw new Error('请选择要上传的文件');
+  if (options.signal?.aborted) throw new DOMException('上传已取消', 'AbortError');
   if (window.STANDALONE_MODE && typeof BackendClient.uploadReferenceMedia === 'function') {
-    return BackendClient.uploadReferenceMedia(file, onProgress);
+    return BackendClient.uploadReferenceMedia(file, onProgress, options);
   }
   if (!BackendClient.isAuthenticated()) throw new Error('请先登录后再上传文件');
   return new Promise((resolve, reject) => {
@@ -5975,9 +5977,16 @@ async function apiUploadMedia(file, onProgress = null) {
     request.timeout = 120000;
     request.setRequestHeader('Authorization', `Bearer ${BackendClient.getToken()}`);
     request.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+    const abort = () => request.abort();
+    options.signal?.addEventListener('abort', abort, { once: true });
+    request.onloadend = () => options.signal?.removeEventListener('abort', abort);
+    onProgress?.(null, { stage: 'preparing', localOnly: false });
     request.upload.onprogress = event => {
-      if (event.lengthComputable && onProgress) onProgress(Math.round((event.loaded / event.total) * 100));
+      onProgress?.(event.lengthComputable && event.total > 0 ? Math.round((event.loaded / event.total) * 100) : null, {
+        stage: 'uploading', loaded: event.loaded, total: event.total, localOnly: false
+      });
     };
+    request.upload.onload = () => onProgress?.(null, { stage: 'processing', localOnly: false });
     request.onerror = () => reject(new Error('媒体上传连接失败'));
     request.ontimeout = () => reject(new Error('媒体上传超时，请检查网络后重试'));
     request.onabort = () => reject(new DOMException('上传已取消', 'AbortError'));
@@ -5989,6 +5998,7 @@ async function apiUploadMedia(file, onProgress = null) {
       }
       const result = payload?.data || payload;
       if (!result?.reference || !result?.url) return reject(new Error('媒体上传成功，但服务器没有返回引用地址'));
+      onProgress?.(100, { stage: 'completed', localOnly: false });
       resolve({
         ...result,
         url: /^https?:\/\//i.test(result.url) ? result.url : `${BackendClient.baseUrl}${result.url}`
@@ -7415,6 +7425,9 @@ function initMobileNavigation() {
 const PRIVACY_DISABLED_VIEWS = new Set(['taskQueue', 'historyLog', 'creationHistory', 'showcase', 'lensKb', 'promptKb', 'assetKb', 'canvasKb']);
 
 function switchView(viewName) {
+  if (Array.from(pendingChatReferenceUploads.values()).some(entry => entry.context !== chatReferenceUploadContext())) {
+    renderChatRefMediaList();
+  }
   if (window.PRIVACY_EPHEMERAL_MODE && (PRIVACY_DISABLED_VIEWS.has(viewName) || String(viewName).startsWith('admin:'))) {
     viewName = 'videoGen';
   }
@@ -7585,58 +7598,133 @@ function validateChatReferenceFile(file) {
   return '';
 }
 
-  async function handleChatMediaSelect(e) {
-  const files = Array.from(e.target.files || []);
-  if (files.length === 0) return 0;
-  const clearRevision = composerClearRevision;
+// Page-memory only: no File, controller, pending DOM, or incomplete reference is persisted.
+const pendingChatReferenceUploads = new Map();
 
-  let count = 0;
+function chatReferenceUploadContext() {
+  const sessionId = typeof SessionSystem !== 'undefined' ? SessionSystem.getActive()?.id : '';
+  const conversationId = typeof activeLocalConversation !== 'undefined' ? activeLocalConversation?.id : '';
+  return `${sessionId || ''}:${conversationId || ''}`;
+}
 
-  for (const file of files) {
-    if (clearRevision !== composerClearRevision) break;
-    // Reject visibly at the upload control; corner notifications stay disabled.
-    const validationError = validateChatReferenceFile(file);
-    if (validationError) {
-      if (el.chatUploadMediaLabel) el.chatUploadMediaLabel.textContent = validationError;
-      continue;
-    }
-    const isVideo = file.type.startsWith('video/');
-    const isImage = file.type.startsWith('image/');
-    const isAudio = file.type.startsWith('audio/');
-    if (getChatGenerationMode() === 'image' && !isImage) {
-      if (el.chatUploadMediaLabel) el.chatUploadMediaLabel.textContent = '请切换到视频模式上传视频或音频';
-      continue;
-    }
+function getCurrentChatReferenceUploads() {
+  const context = chatReferenceUploadContext();
+  return Array.from(pendingChatReferenceUploads.values()).filter(entry => entry.context === context);
+}
 
-    try {
-      const res = await apiUploadMedia(file);
-      if (clearRevision !== composerClearRevision) break;
-      const tagNum = state.chatRefMediaList.length + 1;
-      const mediaItem = {
-        id: `ref_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        tag: `@图${tagNum}`,
-        fileName: file.name,
-        url: res.url,
-        reference: res.reference || res.url,
-        mediaId: res.id || null,
-        mimeType: res.mimeType || file.type,
-        sizeBytes: res.sizeBytes || file.size,
-        type: isVideo ? 'video' : (isAudio ? 'audio' : 'image')
-      };
-      state.chatRefMediaList.push(mediaItem);
-      count++;
-    } catch (err) {
-      console.error('Media upload error:', err);
-      alert(`文件 “${file.name}” 上传失败: ${err.message}`);
-    }
+function hasPendingChatReferenceUploads() {
+  return getCurrentChatReferenceUploads().some(entry => entry.stage !== 'failed');
+}
+
+function cancelChatReferenceUpload(id) {
+  const entry = pendingChatReferenceUploads.get(id);
+  if (!entry) return;
+  pendingChatReferenceUploads.delete(id);
+  entry.controller.abort();
+}
+
+function cancelIncompatibleChatReferenceUploads() {
+  const incompatible = getCurrentChatReferenceUploads().filter(entry => entry.mediaType !== 'image');
+  incompatible.forEach(entry => cancelChatReferenceUpload(entry.id));
+  if (incompatible.length) renderChatRefMediaList();
+}
+
+function chatReferenceUploadLabel(entry) {
+  return entry.error ? `上传失败：${entry.error}`
+    : entry.stage === 'processing' ? '供应商处理中'
+    : entry.stage === 'completed' ? (entry.localOnly ? '已载入' : '上传完成')
+    : entry.stage === 'uploading' ? (entry.percent === null ? '正在上传' : `正在上传 ${entry.percent}%`)
+    : '准备中';
+}
+
+function updateChatReferenceUploadProgress(entry) {
+  // Byte ticks must not rebuild thumbnails, inline mentions, or the cancel button
+  // between pointerdown and click. Only the live status/progress nodes change.
+  const card = el.aiRefMediaList?.querySelector(`[data-id="${entry.id}"]`);
+  if (!card) return;
+  const status = card.querySelector('.ref-media-upload-status');
+  const label = chatReferenceUploadLabel(entry);
+  if (status && status.textContent !== label) status.textContent = label;
+  const progress = card.querySelector('progress');
+  if (progress) {
+    if (entry.stage === 'uploading' && entry.percent !== null) progress.value = entry.percent;
+    else progress.removeAttribute('value');
   }
+}
 
+function renderPendingChatReferenceUploads() {
+  return getCurrentChatReferenceUploads().map(entry => {
+    const label = chatReferenceUploadLabel(entry);
+    const value = entry.stage === 'uploading' && entry.percent !== null ? ` value="${entry.percent}"` : '';
+    return `<div class="ref-media-thumb-card ref-media-upload-card${entry.error ? ' upload-failed' : ''}" data-id="${escapeHTML(entry.id)}">
+      <div class="ref-media-upload-details"><span class="ref-media-upload-name" title="${escapeHTML(entry.fileName)}">${escapeHTML(entry.fileName)}</span>
+      ${entry.error ? '' : `<progress max="100"${value} aria-label="${escapeHTML(entry.fileName)} 上传进度"></progress>`}
+      <span class="ref-media-upload-status" role="status">${escapeHTML(label)}</span></div>
+      <button type="button" class="btn-del-chip" title="取消并移除此上传" aria-label="取消并移除此上传">&times;</button>
+    </div>`;
+  }).join('');
+}
+
+async function handleChatMediaSelect(e) {
+  const files = Array.from(e.target.files || []);
+  if (!files.length) return 0;
+  const clearRevision = composerClearRevision;
+  const context = chatReferenceUploadContext();
+  const mode = getChatGenerationMode();
+  const model = el.chatModelSelect?.value || state.apiConfig?.model;
+  // Register every selected file before awaiting the first upload. Pending entries
+  // never enter reference snapshots, mention menus, or generation payloads.
+  const entries = files.flatMap(file => {
+    const error = validateChatReferenceFile(file) || (mode === 'image' && !file.type.startsWith('image/') ? '请切换到视频模式上传视频或音频' : '');
+    if (error) {
+      if (el.chatUploadMediaLabel) el.chatUploadMediaLabel.textContent = error;
+      return [];
+    }
+    const entry = {
+      id: `upload_${Date.now()}_${Math.random().toString(36).slice(2)}`,
+      context, fileName: file.name, mediaType: file.type.split('/')[0], stage: 'preparing', percent: null,
+      localOnly: mode !== 'video', error: '',
+      controller: typeof AbortController === 'function' ? new AbortController() : { signal: undefined, abort() {} }
+    };
+    pendingChatReferenceUploads.set(entry.id, entry);
+    return [{ entry, file }];
+  });
   if (el.chatMediaInput) el.chatMediaInput.value = '';
   renderChatRefMediaList();
-  if (count > 0) {
-    if (el.chatUploadMediaLabel) el.chatUploadMediaLabel.textContent = getChatGenerationMode() === 'image' ? '上传参考图' : '上传参考媒体';
-    showToast(`✅ 成功上传 ${count} 个参考媒体！点击标签或输入 @ 即可引用`);
+  let count = 0;
+  for (const { entry, file } of entries) {
+    const isValid = () => pendingChatReferenceUploads.get(entry.id) === entry
+      && clearRevision === composerClearRevision && context === chatReferenceUploadContext();
+    if (!isValid()) { cancelChatReferenceUpload(entry.id); continue; }
+    try {
+      const options = mode === 'video' ? { operation: 'video', model, signal: entry.controller.signal } : { signal: entry.controller.signal };
+      const res = await apiUploadMedia(file, (percent, details = {}) => {
+        if (!isValid()) return;
+        entry.stage = details.stage || (typeof percent === 'number' ? 'uploading' : 'preparing');
+        entry.percent = typeof percent === 'number' && Number.isFinite(percent) ? Math.max(0, Math.min(100, percent)) : null;
+        if (typeof details.localOnly === 'boolean') entry.localOnly = details.localOnly;
+        updateChatReferenceUploadProgress(entry);
+      }, options);
+      if (!isValid()) { cancelChatReferenceUpload(entry.id); continue; }
+      state.chatRefMediaList.push({
+        id: `ref_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        tag: `@图${state.chatRefMediaList.length + 1}`, fileName: file.name,
+        url: res.url, reference: res.reference || res.url, mediaId: res.id || null,
+        mimeType: res.mimeType || file.type, sizeBytes: res.sizeBytes || file.size,
+        type: file.type.startsWith('video/') ? 'video' : (file.type.startsWith('audio/') ? 'audio' : 'image'),
+        uploadLabel: entry.localOnly ? '已载入' : '上传完成'
+      });
+      pendingChatReferenceUploads.delete(entry.id);
+      count++;
+    } catch (error) {
+      if (!isValid()) { cancelChatReferenceUpload(entry.id); continue; }
+      entry.error = error?.message || '未知错误';
+      entry.stage = 'failed';
+      entry.percent = null;
+    }
+    renderChatRefMediaList();
   }
+  renderChatRefMediaList();
   return count;
 }
 
@@ -7648,6 +7736,10 @@ function renderCreationMediaThumbnail(item, className = 'thumb-media-img') {
 }
 
 function renderChatRefMediaList(options = {}) {
+  for (const entry of pendingChatReferenceUploads.values()) {
+    if (entry.context !== chatReferenceUploadContext()) cancelChatReferenceUpload(entry.id);
+  }
+  syncCreationSubmitButtonState();
   if (!el.aiRefMediaBox || !el.aiRefMediaList) return;
 
   // 重新排序标签编号 (@图1, @图2...)
@@ -7655,7 +7747,8 @@ function renderChatRefMediaList(options = {}) {
     if (!options.preserveTags) item.tag = `@图${index + 1}`;
   });
 
-  if (state.chatRefMediaList.length === 0) {
+  if (state.chatRefMediaList.length === 0 && getCurrentChatReferenceUploads().length === 0) {
+    el.aiRefMediaList.innerHTML = '';
     el.aiRefMediaBox.classList.add('hidden');
     if (el.atMenuPopover) el.atMenuPopover.classList.add('hidden');
     refreshChatPromptEditorMediaRefs();
@@ -7668,9 +7761,10 @@ function renderChatRefMediaList(options = {}) {
       <div class="thumb-media-wrapper">
         ${renderCreationMediaThumbnail(item)}
       </div>
+      ${item.uploadLabel ? `<span class="ref-media-complete-label">${escapeHTML(item.uploadLabel)}</span>` : ''}
       <button type="button" class="btn-del-chip" data-id="${item.id}" title="移除此参考媒体" aria-label="移除此参考媒体">&times;</button>
     </div>
-  `).join('');
+  `).join('') + renderPendingChatReferenceUploads();
   observeManagedVideos(el.aiRefMediaList);
 
   // 绑定 Chip 点击与删除
@@ -7679,10 +7773,10 @@ function renderChatRefMediaList(options = {}) {
       if (!e.target.closest('.btn-del-chip')) e.preventDefault();
     });
     card.addEventListener('click', (e) => {
-      if (e.target.classList.contains('btn-del-chip')) {
+      if (e.target.closest('.btn-del-chip')) {
         e.stopPropagation();
         removeChatMediaRef(card.dataset.id);
-      } else {
+      } else if (card.dataset.tag) {
         insertAtTagIntoTextarea(card.dataset.tag);
       }
     });
@@ -7691,11 +7785,13 @@ function renderChatRefMediaList(options = {}) {
 }
 
 function removeChatMediaRef(id) {
+  cancelChatReferenceUpload(id);
   state.chatRefMediaList = state.chatRefMediaList.filter(item => item.id !== id);
   renderChatRefMediaList();
 }
 
 function clearAllChatMediaRefs() {
+  getCurrentChatReferenceUploads().forEach(entry => cancelChatReferenceUpload(entry.id));
   state.chatRefMediaList = [];
   renderChatRefMediaList();
 }
@@ -7977,8 +8073,9 @@ function syncCreationSubmitButtonState() {
   if (!el.btnSubmitAiChat) return;
   const imageBusy = activeImageSubmissions.size > 0 || hasRunningChatImageTask();
   // 图片任务支持并列生成：按钮只在提交瞬间锁定，后台有任务时仍可继续提交。
-  el.btnSubmitAiChat.disabled = isAiChatSubmitting;
-  el.btnSubmitAiChat.title = imageBusy ? '已有图片任务在后台生成，可继续提交新任务' : '';
+  const uploadBusy = hasPendingChatReferenceUploads();
+  el.btnSubmitAiChat.disabled = isAiChatSubmitting || uploadBusy;
+  el.btnSubmitAiChat.title = uploadBusy ? '参考素材正在上传，请等待完成或移除' : (imageBusy ? '已有图片任务在后台生成，可继续提交新任务' : '');
   if (el.chatSubmitButtonLabel) el.chatSubmitButtonLabel.classList.toggle('is-generating', isAiChatSubmitting);
 }
 
@@ -8002,6 +8099,10 @@ function captureCreationSubmissionData() {
 }
 
 async function handleAiChatSubmit() {
+  if (typeof hasPendingChatReferenceUploads === 'function' && hasPendingChatReferenceUploads()) {
+    syncCreationSubmitButtonState();
+    return;
+  }
   if (isAiChatSubmitting) {
     showToast('上一条请求正在提交，请稍候再试', 'info');
     syncCreationSubmitButtonState();

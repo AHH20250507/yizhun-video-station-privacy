@@ -1204,19 +1204,80 @@
     ].filter(item => item.model);
   }
 
-  async function uploadReferenceMedia(file, onProgress) {
+  function uploadProviderReference(file, provider, onProgress, signal) {
+    return new Promise((resolve, reject) => {
+      const request = new XMLHttpRequest();
+      let settled = false;
+      const finish = (error, result) => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener('abort', cancel);
+        if (error) reject(error); else resolve(result);
+      };
+      const cancel = () => { request.abort(); finish(new DOMException('上传已取消', 'AbortError')); };
+      if (signal?.aborted) return cancel();
+      request.open('POST', joinUrl(provider.baseUrl, provider.uploadPath), true);
+      request.timeout = 600000;
+      request.setRequestHeader('Authorization', `Bearer ${provider.apiKey}`);
+      request.upload.onprogress = event => {
+        if (settled) return;
+        const percent = event.lengthComputable && event.total > 0 ? Math.round(event.loaded / event.total * 100) : null;
+        onProgress?.(percent, { stage: percent === 100 ? 'processing' : 'uploading', loaded: event.loaded, total: event.lengthComputable ? event.total : null, localOnly: false });
+      };
+      request.onerror = () => finish(new Error('媒体上传连接失败，请检查网络或供应商跨域设置'));
+      request.ontimeout = () => finish(new Error('媒体上传超时，请重试'));
+      request.onabort = () => finish(new DOMException('上传已取消', 'AbortError'));
+      request.onload = () => {
+        let payload;
+        try { payload = JSON.parse(request.responseText || '{}'); } catch { return finish(new Error('媒体上传响应不是有效JSON')); }
+        if (request.status < 200 || request.status >= 300) return finish(new Error(payload?.error?.message || payload?.message || `媒体上传失败 HTTP ${request.status}`));
+        const url = payload?.url || payload?.data?.url;
+        try {
+          if (!url || typeof url !== 'string') throw new Error();
+          const parsed = new URL(url);
+          if (parsed.username || parsed.password || parsed.hash || !['https:', 'http:'].includes(parsed.protocol)) throw new Error();
+          if (parsed.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)) throw new Error();
+        } catch { return finish(new Error('媒体上传未返回有效HTTPS素材地址')); }
+        finish(null, url);
+      };
+      signal?.addEventListener('abort', cancel, { once: true });
+      const body = new FormData();
+      body.append('file', file, file.name || 'reference-media');
+      onProgress?.(null, { stage: 'uploading', localOnly: false });
+      try { request.send(body); } catch (error) { finish(error); }
+    });
+  }
+
+  async function uploadReferenceMedia(file, onProgress, options = {}) {
     if (!file) throw new Error('请选择文件');
-    onProgress?.(5);
+    const { signal } = options;
+    signal?.throwIfAborted();
+    const provider = options.operation ? configuredProvider(options.operation, options.model || '', options.apiProfileId || '') : null;
+    if (provider && !provider.uploadPath) throw new Error('供应商未配置素材上传接口');
+    onProgress?.(null, { stage: 'preparing', localOnly: !provider });
     const id = uid();
     // Keep binary media once; preview/replay metadata must not embed multi-MB base64 strings.
     const dataUrl = '';
-    onProgress?.(70);
     const record = { id, name: file.name || 'reference-media', type: String(file.type || '').split('/')[0] || 'file', mimeType: file.type || 'application/octet-stream', sizeBytes: file.size || 0, blob: file, dataUrl, providerUrls: {}, reference: `media://${id}`, createdAt: Date.now() };
-    await dbPut('media', record);
-    liveMedia.set(id, file);
-    referencePreviewUrls.set(id, URL.createObjectURL(file));
-    onProgress?.(100);
-    return { id, name: record.name, mimeType: record.mimeType, sizeBytes: record.sizeBytes, url: referencePreviewUrls.get(id), reference: record.reference };
+    try {
+      if (provider) {
+        const url = await uploadProviderReference(file, provider, onProgress, signal);
+        record.providerUrls[provider.cacheKey || provider.name] = url;
+      }
+      signal?.throwIfAborted();
+      await dbPut('media', record);
+      signal?.throwIfAborted();
+      liveMedia.set(id, file);
+      referencePreviewUrls.set(id, URL.createObjectURL(file));
+      onProgress?.(100, { stage: 'completed', localOnly: !provider });
+      return { id, name: record.name, mimeType: record.mimeType, sizeBytes: record.sizeBytes, url: referencePreviewUrls.get(id), reference: record.reference, uploadStatus: provider ? 'completed' : 'local' };
+    } catch (error) {
+      await dbDelete('media', id);
+      liveMedia.delete(id);
+      if (referencePreviewUrls.has(id)) URL.revokeObjectURL(referencePreviewUrls.get(id));
+      referencePreviewUrls.delete(id);
+      throw error;
+    }
   }
 
   async function cacheGenerationMedia(taskId) {

@@ -50,6 +50,24 @@ test('Nano Banana auto protocol is not tied to one supplier hostname',async()=>{
   assert.equal(h.calls[0].url,base.slice(0,-3)+'/v1beta/models/nano-banana-3:generateContent');assert.equal(h.calls.length,1);
  }
 });
+test('Midjourney alternate-host single and batch submit and poll use singular async endpoints',async()=>{
+ for(const base of ['https://proxy.invalid/v1','https://api.ai666.live/v1','https://relay.invalid/gateway/v1'])for(const count of [1,2]){
+  const h=await harness('midjourney',{base});
+  const created=await h.client.createGeneration({operation:'image',model:'midjourney',prompt:'MJ prompt',count,input:{n:count,aspect_ratio:'16:9'}});
+  assert.equal(created.task.imageProtocol,'async');assert.equal(created.task.status,'queued');
+  assert.ok(h.calls.every(c=>c.url===base+'/image/generations'&&c.body.model==='midjourney'&&c.headers.Authorization==='Bearer fixture'));
+  const done=await h.client.getGeneration(created.task.id);assert.equal(done.status,'completed');
+  assert.equal(h.calls.filter(c=>c.method==='POST').length,count);assert.equal(h.calls.filter(c=>c.method==='GET').length,count);
+  assert.ok(h.calls.filter(c=>c.method==='GET').every(c=>c.url===base+'/image/generations/mj-task'&&c.headers.Authorization==='Bearer fixture'));
+  assert.equal(h.client.getRegenerationSnapshot(created.task.id).request.imageProtocol,'async');
+ }
+});
+test('explicit group protocol overrides still take precedence over automatic Midjourney routing',async()=>{
+ const h=await harness('midjourney',{base:'https://proxy.invalid/v1'}),config=h.client.getConfig().image;
+ h.client.saveConfig({image:{...config,profiles:config.profiles.map(p=>({...p,imageProtocol:'oai'}))}});
+ await h.client.createGeneration({operation:'image',model:'midjourney',input:{}});
+ assert.equal(h.calls[0].url,'https://proxy.invalid/v1/images/generations');
+});
 test('Gemini supports batch n=1 requests and does not poll or duplicate successful responses',async()=>{
  const h=await harness('nano-banana-3');
  const r=await h.client.createGeneration({operation:'image',model:'nano-banana-3',count:3,input:{n:3}});

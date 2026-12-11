@@ -420,9 +420,9 @@
     if (['oai', 'gemini', 'async'].includes(provider.imageProtocol)) return provider.imageProtocol;
     // Nano Banana's native contract is model-specific, not limited to one reseller domain.
     if (/^nano-banana(?:-(?:2(?:\.1)?|3|pro))?$/.test(model)) return 'gemini';
+    if (model === 'midjourney') return 'async';
     const host = new URL(provider.baseUrl).hostname.toLowerCase();
     if (host === 'ai666.live') {
-      if (model === 'midjourney') return 'async';
       if (/^(?:nano-banana(?:-(?:2(?:\.1)?|3|pro))?|gemini-(?:nano-banana-2\.1|[23](?:\.\d)?-(?:pro|flash|flash-lite)-image(?:-preview)?))$/.test(model)) return 'gemini';
     }
     if (host === 'generativelanguage.googleapis.com') return 'gemini';

@@ -42,7 +42,14 @@ test('Midjourney submits once to singular async endpoint and polls only with the
  assert.equal(h.calls.length,2);assert.equal(h.calls[1].method,'GET');assert.equal(h.calls[1].url,'https://ai666.live/v1/image/generations/mj-task');assert.equal(h.calls[1].headers.Authorization,'Bearer fixture');assert.equal(result.status,'completed');assert.equal(result.output.data.result_url,'https://cdn.invalid/mj.png');
 });
 test('MJ async failure keeps the real reason and does not resubmit',async()=>{const h=await harness('midjourney',{fail:true});const r=await h.client.createGeneration({operation:'image',model:'midjourney',input:{}});assert.equal(h.calls[0].url,'https://ai666.live/v1/image/generations');const f=await h.client.getGeneration(r.task.id);assert.equal(f.status,'failed');assert.equal(f.errorMessage,'provider denied');assert.equal(h.calls.filter(c=>c.method==='POST').length,1);});
-test('lookalike hosts and unrelated models retain OAI routing',async()=>{for(const [model,base]of[['nano-banana-3','https://ai666.live.evil.invalid/v1'],['gpt-image-2','https://ai666.live/v1']]){const h=await harness(model,{base});await h.client.createGeneration({operation:'image',model,input:{}});assert.equal(h.calls[0].url,base+'/images/generations');}});
+test('unrelated models retain OAI routing on any configured host',async()=>{for(const base of ['https://other.invalid/v1','https://ai666.live/v1']){const h=await harness('gpt-image-2',{base});await h.client.createGeneration({operation:'image',model:'gpt-image-2',input:{}});assert.equal(h.calls[0].url,base+'/images/generations');}});
+test('Nano Banana auto protocol is not tied to one supplier hostname',async()=>{
+ for(const base of ['https://proxy.invalid/v1','https://api.ai666.live/v1','https://relay.invalid/gateway/v1']){
+  const h=await harness('nano-banana-3',{base});
+  await h.client.createGeneration({operation:'image',model:'nano-banana-3',prompt:'same prompt',input:{aspect_ratio:'16:9'}});
+  assert.equal(h.calls[0].url,base.slice(0,-3)+'/v1beta/models/nano-banana-3:generateContent');assert.equal(h.calls.length,1);
+ }
+});
 test('Gemini supports batch n=1 requests and does not poll or duplicate successful responses',async()=>{
  const h=await harness('nano-banana-3');
  const r=await h.client.createGeneration({operation:'image',model:'nano-banana-3',count:3,input:{n:3}});

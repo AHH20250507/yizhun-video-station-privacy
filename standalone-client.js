@@ -418,6 +418,8 @@
 
   function imageProtocolFor(provider, model) {
     if (['oai', 'gemini', 'async'].includes(provider.imageProtocol)) return provider.imageProtocol;
+    // Nano Banana's native contract is model-specific, not limited to one reseller domain.
+    if (/^nano-banana(?:-(?:2(?:\.1)?|3|pro))?$/.test(model)) return 'gemini';
     const host = new URL(provider.baseUrl).hostname.toLowerCase();
     if (host === 'ai666.live') {
       if (model === 'midjourney') return 'async';

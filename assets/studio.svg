@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 248 180" fill="none">
+  <defs>
+    <linearGradient id="back" x2="1" y2="1"><stop stop-color="#b4f5ff"/><stop offset=".55" stop-color="#46b7ff"/><stop offset="1" stop-color="#2684ff"/></linearGradient>
+    <linearGradient id="middle" x2=".2" y2="1"><stop stop-color="#e0dfff"/><stop offset=".45" stop-color="#a7a1ff"/><stop offset="1" stop-color="#606ff0"/></linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2=".7" y2="1"><stop stop-color="#aeefff"/><stop offset=".39" stop-color="#71c2ff"/><stop offset="1" stop-color="#4c76f9"/></linearGradient>
+    <linearGradient id="cloud" x1=".2" y1="0" x2=".44" y2=".88"><stop stop-color="#f4fbff"/><stop offset=".3" stop-color="#d2ceff"/><stop offset="1" stop-color="#684eee"/></linearGradient>
+    <linearGradient id="ridge" x1="0" y1="0" x2=".8" y2="1"><stop stop-color="#95fdff"/><stop offset=".46" stop-color="#07a6ff"/><stop offset="1" stop-color="#0058ec"/></linearGradient>
+    <linearGradient id="sea" x1=".12" y1=".9" x2=".88" y2="0"><stop stop-color="#0033cc"/><stop offset=".5" stop-color="#1463ff"/><stop offset="1" stop-color="#61e2ff"/></linearGradient>
+    <linearGradient id="play" x2=".75" y2="1"><stop stop-color="white"/><stop offset=".58" stop-color="#fff" stop-opacity=".97"/><stop offset="1" stop-color="#b8eaff"/></linearGradient>
+    <linearGradient id="edge" x2=".14" y2="1"><stop stop-color="white"/><stop offset=".5" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity=".15"/></linearGradient>
+    <filter id="shadow" x="-50%" y="-50%" width="200%" height="220%"><feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#163ca9" flood-opacity=".23"/></filter>
+    <filter id="shine" x="-70%" y="-60%" width="240%" height="230%"><feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#032fa9" flood-opacity=".3"/></filter>
+    <clipPath id="frame"><rect x="54" y="53" width="140" height="98" rx="24"/></clipPath>
+  </defs>
+  <g filter="url(#shadow)">
+    <rect x="38" y="32" width="143" height="100" rx="24" transform="rotate(-15 110 82)" fill="url(#back)" stroke="url(#edge)" stroke-width="2"/>
+    <rect x="69" y="29" width="142" height="100" rx="24" transform="rotate(14 140 79)" fill="url(#middle)" fill-opacity=".9" stroke="url(#edge)" stroke-width="2"/>
+  </g>
+  <g filter="url(#shadow)">
+    <g clip-path="url(#frame)">
+      <path fill="url(#sky)" d="M54 53h140v98H54z"/>
+      <path fill="url(#cloud)" d="M50 105C103 124 129 56 202 56v102H50Z"/>
+      <path fill="url(#ridge)" d="M48 75C119 70 134 162 211 92v73H48Z"/>
+      <path fill="url(#sea)" d="M42 146C114 146 131 92 201 86v74H42Z"/>
+      <path d="M42 146C114 146 131 92 201 86" stroke="#c8ffff" stroke-opacity=".4"/>
+    </g>
+    <rect x="55" y="54" width="138" height="96" rx="23" stroke="url(#edge)" stroke-width="2"/>
+    <path d="M111 84Q111 77 118 80L151 98Q158 102 151 106L118 124Q111 128 111 120Z" fill="url(#play)" stroke="white" stroke-width="1.4" filter="url(#shine)"/>
+  </g>
+</svg>

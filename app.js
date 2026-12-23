@@ -3537,7 +3537,7 @@ function syncChatImageResolutionControl(model, aspectRatio = el.chatImageAspectS
       || (field !== 'format' ? options.find(option => Number.isFinite(option.rank) && option.rank > 0) : undefined));
     if (select) {
       if (!sameModel) delete select.dataset.manualValue;
-      select.innerHTML = '<option value="">模型默认 / 自动</option>' + options.map(option => `<option value="${escapeHTML(option.value)}">${escapeHTML(option.label || option.value)}</option>`).join('');
+      select.innerHTML = '<option value="">自动</option>' + options.map(option => `<option value="${escapeHTML(option.value)}">${escapeHTML(option.label || option.value)}</option>`).join('');
       select.dataset.model = model;
       select.value = selected?.value || '';
       const unknown = options.length === 0;
@@ -3561,7 +3561,7 @@ function syncChatImageResolutionControl(model, aspectRatio = el.chatImageAspectS
       }
       select.onchange = () => {
         select.dataset.manualValue = select.value;
-        if (field === 'format') syncChatImageResolutionControl(model, aspectRatio);
+        if (field === 'format' || field === 'resolution') syncChatImageResolutionControl(model, aspectRatio);
       };
     }
     if (selected) {
@@ -3578,6 +3578,21 @@ function syncChatImageResolutionControl(model, aspectRatio = el.chatImageAspectS
     if (result.output_format === 'gif') {
       resolutionSelect.innerHTML = `<option value="">GIF ${result.size} · ${result.frame_count} 帧</option>`;
       resolutionSelect.value = '';
+    }
+  }
+  // Show the same dimensions that the shared client will submit for this group.
+  const preset = typeof window !== 'undefined' && window.StandaloneBackendClient?.getSeedreamSize?.(
+    metadata.providerModel || model, { ...result, aspect_ratio: aspectRatio }, metadata
+  );
+  if (preset && !['svg', 'pptx'].includes(result.output_format)) {
+    result.size = preset;
+    if (resolutionSelect && !resolutionSelect.value) {
+      resolutionSelect.options[0].textContent = `自动 · ${preset.replace('x', '×')}`;
+      const note = resolutionSelect.closest('.param-group')?.querySelector('.image-capability-note');
+      if (note) {
+        note.title = `按 ${aspectRatio} 提交 ${preset} 像素。使用供应商返回的匹配尺寸或 Seedream 本地预设。`;
+        note.setAttribute('aria-label', note.title);
+      }
     }
   }
   if (typeof window !== 'undefined' && window.EditableGeneration) result.editableModel = window.EditableGeneration.syncControls(result.output_format);
@@ -3731,7 +3746,7 @@ function renderChatVideoModelOptions() {
   const menu = dropdown.querySelector('.pill-menu');
   const hiddenInput = dropdown.querySelector('input[type="hidden"]');
   if (!models.length) {
-    if (label) label.textContent = '暂无可用视频模型';
+    if (label) label.textContent = '配置视频模型';
     if (menu) menu.innerHTML = '<div class="pill-option disabled">暂无已启用的视频模型</div>';
     if (hiddenInput) hiddenInput.value = '';
     return;
@@ -3773,7 +3788,7 @@ function renderChatImageModel() {
   }
   if (!dropdown || !menu || !el.chatImageModelDisplay) return;
   dropdown.dataset.value = preferred;
-  el.chatImageModelDisplay.textContent = preferred ? getModelDisplayName(models.find(item => item.model === preferred)) : '暂无可用图片模型';
+  el.chatImageModelDisplay.textContent = preferred ? getModelDisplayName(models.find(item => item.model === preferred)) : '配置图片模型';
   if (hiddenInput) hiddenInput.value = preferred;
   menu.innerHTML = models.length
     ? models.map(item => `<div class="pill-option ${item.model === preferred ? 'active' : ''}" data-value="${escapeHTML(item.model)}"><span class="opt-name">${escapeHTML(getModelDisplayName(item))}</span><span class="opt-sub">${escapeHTML(item.metadata?.description || item.provider_name || item.model)}</span></div>`).join('')
@@ -3985,6 +4000,11 @@ function initAppleControls() {
     if (trigger) {
       trigger.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (window.STANDALONE_MODE && !dropdown.querySelector('.pill-option[data-value]') &&
+            ['chatModelDropdown', 'chatImageModelDropdown'].includes(dropdown.id)) {
+          openDynamicApiConfigModal(dropdown.id === 'chatImageModelDropdown' ? 'image' : 'video');
+          return;
+        }
         const existingMenu = dropdown.querySelector('.pill-menu');
         if (existingMenu?.matches(':popover-open')) {
           existingMenu.hidePopover();
@@ -4705,6 +4725,10 @@ function bindEvents() {
     });
   }
 
+  const feedback = document.getElementById('composerFeedback');
+  el.aiChatTextarea.addEventListener('input', () => { feedback.textContent = ''; });
+  document.getElementById('promptCaption').addEventListener('click', () => el.aiChatTextarea.focus());
+
   // 小云雀 Chat 预设 Chip 点击
   document.querySelectorAll('.xyq-chip').forEach(chip => {
     chip.addEventListener('click', () => {
@@ -4717,13 +4741,17 @@ function bindEvents() {
   });
 
   // Chat 表单提交与回车发送
+  // Editing a parameter must not implicitly submit a billable request.
+  el.aiChatForm.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.matches('input') && !e.isComposing) e.preventDefault();
+  });
   el.aiChatForm.addEventListener('submit', (e) => {
     e.preventDefault();
     handleAiChatSubmit();
   });
 
   el.aiChatTextarea.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
       e.preventDefault();
       el.aiChatForm.dispatchEvent(new Event('submit'));
     }
@@ -4810,6 +4838,19 @@ function bindEvents() {
     syncApiConfigDurationInput(el.cfgDefaultModel.value, el.cfgDefaultDuration?.value || state.apiConfig.duration);
   });
   el.btnCloseApiModal?.addEventListener('click', closeApiConfigModal);
+  el.apiConfigModal.querySelectorAll('[data-api-section]').forEach(button => {
+    button.addEventListener('click', () => selectApiSection(button.dataset.apiSection));
+  });
+  el.apiConfigModal.addEventListener('keydown', event => {
+    if (event.key !== 'Tab') return;
+    const targets = [...el.apiConfigModal.querySelectorAll('button, input, select, a[href]')]
+      .filter(item => !item.disabled && item.tabIndex >= 0 && item.getClientRects().length);
+    const first = targets[0], last = targets.at(-1);
+    if (event.target === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
+  });
   el.btnSaveApiConfig?.addEventListener('click', saveApiConfig);
   el.btnClearStoredApiConfig?.addEventListener('click', clearStoredApiConfig);
   if (el.btnAdminRefresh) el.btnAdminRefresh.addEventListener('click', () => {
@@ -5543,22 +5584,39 @@ function renderApiProviderDraft() {
       collectApiProviderDraftFromDom();
       const profileId = button.closest('.api-key-card').dataset.profileId;
       const profile = apiProviderDraft[name].profiles.find(item => item.id === profileId);
-      if (!profile?.baseUrl || !profile?.apiKey) return showToast(`请先填写${meta.label} API 地址和 Key`, 'warning');
+      if (!profile?.baseUrl || !profile?.apiKey) {
+        el.apiTestResult.className = 'api-test-status error';
+        el.apiTestResult.textContent = `请先填写${meta.label} API 地址和 Key。`;
+        button.closest('.api-key-card').querySelector(profile?.baseUrl ? '[data-api-key]' : '[data-api-base-url]').focus();
+        return;
+      }
+      el.apiTestResult.className = 'api-test-status hidden';
+      const draft = apiProviderDraft;
       profile.testState = 'loading';
       profile.testMessage = '正在连接…';
       renderApiProviderDraft();
+      let result, failure;
       try {
-        const result = await BackendClient.discoverProviderModels(name, profile);
+        result = await BackendClient.discoverProviderModels(name, profile);
+      } catch (error) { failure = error; }
+      if (draft !== apiProviderDraft) return;
+      collectApiProviderDraftFromDom();
+      const current = draft[name].profiles.find(item => item.id === profileId);
+      if (!current) return;
+      if (current.baseUrl !== profile.baseUrl || current.apiKey !== profile.apiKey) {
+        current.testState = 'error';
+        current.testMessage = '地址或 Key 已更改，请重新拉取。';
+      } else if (failure) {
+        current.testState = 'error';
+        current.testMessage = failure.message || '拉取失败';
+      } else {
         const models = uniqueApiModels(result.models);
-        profile.availableModels = models;
-        profile.modelMetadata = result.modelMetadata && typeof result.modelMetadata === 'object' ? clone(result.modelMetadata) : {};
-        profile.models = uniqueApiModels(profile.models).filter(model => models.includes(model));
-        if (!profile.models.length) profile.models = [...models];
-        profile.testState = 'success';
-        profile.testMessage = `已拉取 ${models.length} 个模型`;
-      } catch (error) {
-        profile.testState = 'error';
-        profile.testMessage = error.message || '拉取失败';
+        current.availableModels = models;
+        current.modelMetadata = result.modelMetadata && typeof result.modelMetadata === 'object' ? clone(result.modelMetadata) : {};
+        current.models = uniqueApiModels(current.models).filter(model => models.includes(model));
+        if (!current.models.length) current.models = [...models];
+        current.testState = 'success';
+        current.testMessage = `已拉取 ${models.length} 个模型`;
       }
       renderApiProviderDraft();
     }));
@@ -5573,11 +5631,25 @@ function renderApiProviderDraft() {
   });
 }
 
-async function openDynamicApiConfigModal() {
+let apiConfigOpener;
+function selectApiSection(section) {
+  el.apiConfigModal.querySelectorAll('[data-api-section]').forEach(button => {
+    button.setAttribute('aria-pressed', String(button.dataset.apiSection === section));
+  });
+  el.apiConfigModal.querySelectorAll('[data-api-provider]').forEach(panel => {
+    panel.hidden = panel.dataset.apiProvider !== section;
+  });
+  el.apiConfigModal.querySelector('.modal-body').scrollTop = 0;
+}
+
+async function openDynamicApiConfigModal(section = 'image') {
+  apiConfigOpener = document.activeElement;
   apiProviderDraft = createApiProviderDraft();
   renderApiProviderDraft();
   el.apiConfigModal.classList.remove('hidden');
-  el.apiTestResult.className = 'api-test-status success';
+  selectApiSection(section);
+  el.apiConfigModal.querySelector('[aria-pressed="true"]').focus({ preventScroll: true });
+  el.apiTestResult.className = 'api-test-status';
   el.apiTestResult.textContent = '填写并保存后，已选择的模型会出现在对应的创作功能中。';
 }
 
@@ -5653,7 +5725,7 @@ async function openApiConfigModal() {
     }
     const wallet = BackendClient.getWallet();
     el.apiTestResult.className = 'api-test-status success';
-    el.apiTestResult.textContent = window.STANDALONE_MODE ? 'API 配置只保存在当前浏览器；创作内容不会跨刷新保留。' : `后端已连接 · 可用 ${wallet?.balance ?? 0} 积分 · ${pricing.length} 条计价规则`;
+    el.apiTestResult.textContent = window.STANDALONE_MODE ? '此浏览器会保留 API 配置、对话文字和可用链接。' : `后端已连接 · 可用 ${wallet?.balance ?? 0} 积分 · ${pricing.length} 条计价规则`;
   } catch (error) {
     el.apiTestResult.className = 'api-test-status error';
     el.apiTestResult.textContent = error.message;
@@ -5661,7 +5733,11 @@ async function openApiConfigModal() {
 }
 
 function closeApiConfigModal() {
+  if (el.apiConfigModal.classList.contains('hidden')) return;
   el.apiConfigModal.classList.add('hidden');
+  apiProviderDraft = null;
+  apiConfigOpener?.focus?.({ preventScroll: true });
+  apiConfigOpener = null;
 }
 
 function clearStoredApiConfig() {
@@ -5715,6 +5791,7 @@ async function saveDynamicApiConfig() {
   try {
     Object.entries(API_PROVIDER_UI_META).forEach(([name, meta]) => {
       const profiles = (draft[name]?.profiles || []).filter(profile => profile.baseUrl || profile.apiKey).map((profile, index) => {
+        if (!profile.baseUrl || !profile.apiKey || !profile.models.length) selectApiSection(name);
         if (!profile.baseUrl || !profile.apiKey) throw new Error(`${meta.label} Key ${index + 1} 的地址或 Key 未填写完整`);
         if (!profile.models.length) throw new Error(`${meta.label} Key ${index + 1} 尚未选择模型，请先拉取模型列表`);
         return {
@@ -7475,7 +7552,7 @@ function switchView(viewName) {
     activateGroup(el.menuGroupVideoGen, el.navVideoGen);
     if (el.navCreate) el.navCreate.classList.add('active');
     if (el.viewVideoGen) el.viewVideoGen.classList.remove('hidden');
-    if (el.topbarTitle) el.topbarTitle.textContent = '⚡ 创作';
+    if (el.topbarTitle) el.topbarTitle.textContent = '创作空间';
     if (el.topbarSub) el.topbarSub.textContent = '';
   } else if (viewName === 'taskQueue') {
     activateGroup(el.menuGroupVideoGen, el.navVideoGen);
@@ -7500,7 +7577,7 @@ function switchView(viewName) {
     activateGroup(el.menuGroupVideoGen, el.navVideoGen);
     if (el.navCanvasMode) el.navCanvasMode.classList.add('active');
     if (el.viewCanvasMode) el.viewCanvasMode.classList.remove('hidden');
-    if (el.topbarTitle) el.topbarTitle.textContent = '🎨 画布模式';
+    if (el.topbarTitle) el.topbarTitle.textContent = '画布模式';
     if (el.topbarSub) el.topbarSub.textContent = '无限可视化节点工作台 · 双向实时联动生成队列与资产库';
     initCanvasEngine();
   } else if (viewName === 'scriptGen') {
@@ -7514,14 +7591,14 @@ function switchView(viewName) {
     activateGroup(el.menuGroupVideoGen, el.navVideoGen);
     if (el.navLongScriptGen) el.navLongScriptGen.classList.add('active');
     if (el.viewLongScriptGen) el.viewLongScriptGen.classList.remove('hidden');
-    if (el.topbarTitle) el.topbarTitle.textContent = '📜 长剧本创作中心';
+    if (el.topbarTitle) el.topbarTitle.textContent = '长剧本创作';
     if (el.topbarSub) el.topbarSub.textContent = 'AI 实时对话协同改写 · 《壹准验机》设备短视频长剧本';
     renderCanvasBrowserHtml(window.currentCanvasHtmlCode || '', { persist: false, allowEmpty: true });
   } else if (viewName === 'multiAngle') {
     activateGroup(el.menuGroupVideoGen, el.navVideoGen);
     if (el.navMultiAngle) el.navMultiAngle.classList.add('active');
     if (el.viewMultiAngle) el.viewMultiAngle.classList.remove('hidden');
-    if (el.topbarTitle) el.topbarTitle.textContent = '◈ 多角度创作';
+    if (el.topbarTitle) el.topbarTitle.textContent = '多角度创作';
     if (el.topbarSub) el.topbarSub.textContent = '上传原图·摆放摄像机·AI 生成对应视角';
     initMultiAngleCreator();
   } else if (viewName === 'showcase') {
@@ -8122,10 +8199,18 @@ async function handleAiChatSubmit() {
   const imageCount = clampImageCount(el.chatImageCountInput?.value || state.chatImageCount || 1);
   const duration = clampVideoDuration(el.chatDurationSelect.value, 5);
   if (!text && refMediaList.length === 0) {
-    showToast('请在底部输入框写入场景描述或拖入参考媒体');
+    document.getElementById('composerFeedback').textContent = '请先输入画面描述或添加参考素材。';
+    el.aiChatTextarea.focus();
     return;
   }
 
+  const editable = ['svg', 'pptx'].includes(imageSelection?.output_format);
+  if (!editable && !(generationMode === 'image' ? imageSelection?.model : model)) {
+    // Don't consume the draft or its references until a provider is configured.
+    openDynamicApiConfigModal(generationMode);
+    return;
+  }
+  if (el.aiChatForm) document.getElementById('composerFeedback').textContent = '';
   isAiChatSubmitting = true;
   syncCreationSubmitButtonState();
   try {
@@ -8572,6 +8657,20 @@ async function renderChatImageCardResult(card, task, imageSources = []) {
       <div class="chat-image-result-failed"><span>×</span><strong>${escapeHTML(item.errorMessage || '图片未成功返回')}</strong></div>
     </div>
   `).join('')}`;
+  target.querySelectorAll('.chat-image-result-item img').forEach(image => {
+    const showDimensions = () => {
+      const { naturalWidth: width, naturalHeight: height } = image;
+      if (!width || !height) return;
+      const label = image.closest('.chat-image-result-item').querySelector('.chat-image-result-number');
+      const ratio = task.options?.aspectRatio || task.input?.aspect_ratio || '';
+      const [x, y] = ratio.split(':').map(Number);
+      const mismatch = x && y && Math.abs(width * y / (height * x) - 1) > 0.03;
+      label.textContent += ` · ${width} × ${height}${mismatch ? ` · 返回比例与所选 ${ratio} 不符` : ''}`;
+      if (mismatch) label.classList.add('ratio-mismatch');
+    };
+    if (image.complete) showDimensions();
+    else image.addEventListener('load', showDimensions, { once: true });
+  });
   target.querySelectorAll('.btn-download-chat-image').forEach(button => {
     const source = sources[Number(button.dataset.imageIndex)];
     button.addEventListener('click', () => downloadGeneratedImage(source, { ...task, imageIndex: Number(button.dataset.imageIndex) }));
@@ -9177,7 +9276,7 @@ async function regenerateGenerationTask(taskId, button = null) {
     taskReplayControllers.set(newId, controller);
     if (request.operation === 'image') activeImageSubmissions.add(newId);
     if (isCanvas && request.operation === 'image') activeCanvasImageSubmissions.add(newId);
-    const aspectRatio = original?.options?.aspectRatio || request.input?.metadata?.aspect_ratio || original?.imageAspectRatio || '1:1';
+    const aspectRatio = request.input?.aspect_ratio || original?.options?.aspectRatio || request.input?.metadata?.aspect_ratio || original?.imageAspectRatio || '1:1';
     if (angle) {
       angleResult = { ...clone(angle), id: newId, taskId: '', imageResultId: null, source: '', status: 'running', error: '', createdAt: Date.now() };
       multiAngleState.results.unshift(angleResult);
@@ -12215,7 +12314,7 @@ let lineDragState = {
 // 预设模板工作流数据
 
 // 计算当前屏幕视口中心
-function getCanvasViewportCenterPos() {
+function getCanvasViewportCenterPos(composerHeight = 0) {
   const workspace = document.getElementById('canvasWorkspace');
   if (!workspace) return { x: 200, y: 150 };
 
@@ -12228,7 +12327,9 @@ function getCanvasViewportCenterPos() {
   const h = rect.height > 0 ? rect.height : (window.innerHeight - 70);
 
   const centerX = ((w / 2) - panX) / zoom;
-  const centerY = ((h / 2) - panY) / zoom;
+  // Account for the selected node's editor and the floating zoom controls.
+  const anchorY = composerHeight ? Math.max(90 + 80 * zoom, (h - composerHeight * zoom) / 2) : h / 2;
+  const centerY = (anchorY - panY) / zoom;
 
   return {
     x: Math.round(isNaN(centerX) ? 200 : centerX - 150),
@@ -12300,7 +12401,7 @@ function initCanvasEngine() {
   if (btnAddAsset) {
     btnAddAsset.onclick = (e) => {
       e.stopPropagation();
-      const center = getCanvasViewportCenterPos();
+      const center = getCanvasViewportCenterPos(320);
       addCanvasNode({
         id: 'node_asset_' + Date.now(),
         type: 'asset',
@@ -12318,7 +12419,7 @@ function initCanvasEngine() {
   if (btnAddVideo) {
     btnAddVideo.onclick = (e) => {
       e.stopPropagation();
-      const center = getCanvasViewportCenterPos();
+      const center = getCanvasViewportCenterPos(290);
       addCanvasNode({
         id: 'node_video_' + Date.now(),
         type: 'video',
@@ -15093,15 +15194,18 @@ function renderCanvasImageControls(node, isGenerating) {
   const qualities = getImageQualityOptions('canvas', selection.model);
   const formats = getImageFormatOptions('canvas', selection.model);
   const metadata = getServerModels('canvas', 'image').find(item => item.model === selection.model)?.metadata || {};
+  const preset = typeof window !== 'undefined' && window.StandaloneBackendClient?.getSeedreamSize?.(
+    metadata.providerModel || selection.model, { ...selection, aspect_ratio: selection.aspectRatio }, metadata
+  );
   const hint = (field, unknown) => {
-    const description = escapeHTML((field === 'quality' && qualities.some(option => option.userDefault) ? '按你的偏好默认 high，非官方独立品质能力声明；转发兼容以供应商为准。' : getImageCapabilityDescription(metadata, field, unknown)) + (metadata[field === 'resolution' ? 'resolutionSourceUrl' : 'qualitySourceUrl'] ? '\n' + metadata[field === 'resolution' ? 'resolutionSourceUrl' : 'qualitySourceUrl'] : ''));
+    const description = escapeHTML((field === 'resolution' && preset ? `按 ${selection.aspectRatio} 提交 ${preset} 像素` : field === 'quality' && qualities.some(option => option.userDefault) ? '按你的偏好默认 high，非官方独立品质能力声明；转发兼容以供应商为准。' : getImageCapabilityDescription(metadata, field, unknown)) + (metadata[field === 'resolution' ? 'resolutionSourceUrl' : 'qualitySourceUrl'] ? '\n' + metadata[field === 'resolution' ? 'resolutionSourceUrl' : 'qualitySourceUrl'] : ''));
     return `<button type="button" class="image-capability-note" title="${description}" aria-label="${description}">!</button>`;
   };
   return `<div class="canvas-image-controls">
     <label>比例<select aria-label="图片比例" onchange="updateCanvasImageControl('${escapeHTML(node.id)}', 'aspectRatio', this.value)" ${isGenerating ? 'disabled' : ''}>${['1:1', '16:9', '9:16', '4:3', '3:4'].map(value => `<option value="${value}" ${value === selection.aspectRatio ? 'selected' : ''}>${value}</option>`).join('')}</select></label>
-    <label>分辨率<select aria-label="图片分辨率" title="GIF 使用 512 像素长边、9 帧的小尺寸预设" onchange="updateCanvasImageControl('${escapeHTML(node.id)}', 'resolution', this.value)" ${isGenerating || selection.output_format === 'gif' ? 'disabled' : ''}><option value="" ${!node.imageResolution ? 'selected' : ''}>模型默认 / 自动</option>${options.map(option => `<option value="${escapeHTML(option.value)}" ${option.value === node.imageResolution ? 'selected' : ''}>${escapeHTML(option.label)}</option>`).join('')}</select>${hint('resolution', !options.length)}</label>
-    <label>品质<select aria-label="图片品质" onchange="updateCanvasImageControl('${escapeHTML(node.id)}', 'quality', this.value)" ${isGenerating ? 'disabled' : ''}><option value="" ${!node.imageQuality ? 'selected' : ''}>模型默认 / 自动</option>${qualities.map(option => `<option value="${escapeHTML(option.value)}" ${option.value === node.imageQuality ? 'selected' : ''}>${escapeHTML(option.value)}</option>`).join('')}</select>${hint('quality', !qualities.length)}</label>
-    <label>格式<select aria-label="图片输出格式" title="GIF 仅支持生成接口，需供应商开通动图权限；512 像素长边、9 帧、每帧 200ms，转发兼容以供应商为准" onchange="updateCanvasImageControl('${escapeHTML(node.id)}', 'format', this.value)" ${isGenerating ? 'disabled' : ''}><option value="">模型默认 / 自动</option>${formats.map(option => `<option value="${option.value}" ${option.value === node.imageOutputFormat ? 'selected' : ''}>${option.label}</option>`).join('')}</select></label>
+    <label>分辨率<select aria-label="图片分辨率" title="GIF 使用 512 像素长边、9 帧的小尺寸预设" onchange="updateCanvasImageControl('${escapeHTML(node.id)}', 'resolution', this.value)" ${isGenerating || selection.output_format === 'gif' ? 'disabled' : ''}><option value="" ${!node.imageResolution ? 'selected' : ''}>${preset ? `自动 · ${escapeHTML(preset)}` : '自动'}</option>${options.map(option => `<option value="${escapeHTML(option.value)}" ${option.value === node.imageResolution ? 'selected' : ''}>${escapeHTML(option.label)}</option>`).join('')}</select>${hint('resolution', !options.length)}</label>
+    <label>品质<select aria-label="图片品质" onchange="updateCanvasImageControl('${escapeHTML(node.id)}', 'quality', this.value)" ${isGenerating ? 'disabled' : ''}><option value="" ${!node.imageQuality ? 'selected' : ''}>自动</option>${qualities.map(option => `<option value="${escapeHTML(option.value)}" ${option.value === node.imageQuality ? 'selected' : ''}>${escapeHTML(option.value)}</option>`).join('')}</select>${hint('quality', !qualities.length)}</label>
+    <label>格式<select aria-label="图片输出格式" title="GIF 仅支持生成接口，需供应商开通动图权限；512 像素长边、9 帧、每帧 200ms，转发兼容以供应商为准" onchange="updateCanvasImageControl('${escapeHTML(node.id)}', 'format', this.value)" ${isGenerating ? 'disabled' : ''}><option value="">自动</option>${formats.map(option => `<option value="${option.value}" ${option.value === node.imageOutputFormat ? 'selected' : ''}>${option.label}</option>`).join('')}</select></label>
   </div>`;
 }
 
@@ -15133,10 +15237,10 @@ function renderCanvasAssetNodeComposer(node, inputControlHtml, isGenerating) {
         ${renderCanvasNodeModelPicker(node, 'image')}
         ${renderCanvasImageControls(node, isGenerating)}
         ${inputControlHtml}
-        <button type="button" class="canvas-composer-tool" onclick="triggerCanvasNodeUpload('${node.id}')" ${isGenerating ? 'disabled' : ''}>⬆ 上传</button>
+        <button type="button" class="canvas-composer-tool" onclick="triggerCanvasNodeUpload('${node.id}')" ${isGenerating ? 'disabled' : ''}>上传</button>
       </div>
       <button type="button" class="canvas-composer-send" onclick="runCanvasImageGeneration('${node.id}')" ${isGenerating ? 'disabled' : ''} aria-label="发送图片生成请求">
-        <span>${isGenerating ? '生成中' : '➤ 发送'}</span>
+        <span>${isGenerating ? '生成中' : '生成'}</span>
         <small id="canvas-image-price-${node.id}">--</small>
       </button>
     </div>
@@ -15168,7 +15272,7 @@ function renderCanvasVideoNodeComposer(node, inputControlHtml, isGenerating) {
     <div class="canvas-composer-toolbar">
       <div class="canvas-composer-tools">${inputControlHtml}</div>
       <button type="button" class="canvas-composer-send btn-run-canvas-video" data-node-id="${node.id}" ${isGenerating ? 'disabled' : ''} aria-label="发送视频生成请求">
-        <span>${isGenerating ? '生成中' : '➤ 发送'}</span><small id="canvas-video-price-${node.id}">--</small>
+        <span>${isGenerating ? '生成中' : '生成'}</span><small id="canvas-video-price-${node.id}">--</small>
       </button>
     </div>
   </div>`;
@@ -17445,7 +17549,7 @@ function addCanvasAssetNode(e) {
   if (e && e.stopPropagation) e.stopPropagation();
   const defaultImg = (state.assets && state.assets[0]) ? state.assets[0].imageUrl : '';
   const defaultName = (state.assets && state.assets[0]) ? state.assets[0].name : '参考图';
-  const center = getCanvasViewportCenterPos();
+  const center = getCanvasViewportCenterPos(320);
   addCanvasNode({
     id: 'node_asset_' + Date.now(),
     type: 'asset',
@@ -17555,7 +17659,7 @@ document.addEventListener('click', () => closeCanvasVideoModelDropdowns());
 
 function addCanvasVideoNode(e) {
   if (e && e.stopPropagation) e.stopPropagation();
-  const center = getCanvasViewportCenterPos();
+  const center = getCanvasViewportCenterPos(290);
   const defaultModel = getPreferredServerModel('canvas', 'video');
   addCanvasNode({
     id: 'node_video_' + Date.now(),
@@ -18477,7 +18581,7 @@ function compileShotsTo7ColumnHtml(shots) {
 <body>
   <div class="ls-preview-wrap">
     <div class="header-bar">
-      <h2>📊 右侧分镜表格预览 (固定 7 列标杆模版)</h2>
+      <h2>分镜预览</h2>
     </div>
     <table>
       <thead>
@@ -18486,7 +18590,7 @@ function compileShotsTo7ColumnHtml(shots) {
           <th style="width: 140px;">景别与运镜</th>
           <th>画面详细描述 (细节/动作/定格)</th>
           <th style="width: 230px;">旁白 / 台词 / Foley音效</th>
-          <th style="width: 95px; text-align: center;">🖼️ 景别参考图</th>
+          <th style="width: 95px; text-align: center;">景别参考图</th>
           <th style="width: 110px;">核心卖点</th>
           <th style="width: 150px;">AI Prompt</th>
         </tr>
@@ -18540,7 +18644,7 @@ function sanitizeLongScriptPreviewHtml(htmlCode) {
 }
 
 function getEmptyLongScriptPreviewHtml() {
-  return '<!DOCTYPE html><html><head><meta charset="UTF-8"><style>html,body{height:100%;margin:0;background:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}body{display:grid;place-items:center;color:#94a3b8}.empty{font-size:14px}</style></head><body><div class="empty">输入剧本内容后，AI 生成结果将在这里显示</div></body></html>';
+  return '<!DOCTYPE html><html><head><meta charset="UTF-8"><style>html,body{height:100%;margin:0;background:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}body{display:grid;place-items:center;color:#94a3b8}.empty{font-size:14px;text-align:center;color:#727582}.empty strong{display:block;font-size:21px;color:#292b32;margin-bottom:10px}</style></head><body><div class="empty"><strong>分镜预览</strong>和剧本助手对话后，在这里查看分镜。</div></body></html>';
 }
 
 function renderCanvasBrowserHtml(htmlCode, options = {}) {
@@ -19812,7 +19916,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const longScriptInput = document.getElementById('longScriptChatInput');
   if (longScriptInput) {
     longScriptInput.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' && !e.shiftKey) {
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
         e.preventDefault();
         sendLongScriptChatMessage();
       }

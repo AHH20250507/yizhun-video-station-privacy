@@ -3,7 +3,7 @@ from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright,expect
 url=sys.argv[1] if len(sys.argv)>1 else 'http://127.0.0.1:8795/'
 with sync_playwright() as pw:
- browser=pw.chromium.launch(executable_path=os.environ.get('YIZHUN_CHROME','C:/Program Files/Google/Chrome/Application/chrome.exe'),headless=True)
+ browser=pw.chromium.launch(executable_path=os.environ.get('YIZHUN_CHROME') or None,headless=True)
  ctx=browser.new_context(viewport={'width':1200,'height':900});page=ctx.new_page();page.set_default_timeout(10000)
  calls=[];errors=[]
  page.on('pageerror',lambda e:errors.append(str(e)))

@@ -479,6 +479,41 @@
     return { ...input, _geminiParts: parts };
   }
 
+  // Seedream-compatible gateways may ignore aspect_ratio and use a landscape
+  // default. Pin an exact raster before snapshotting, not once per batch job.
+  // These are client presets (not an assertion of a reseller's supported tiers).
+  const SEEDREAM_SIZES = {
+    //                  1K           2K           3K           4K
+    '16:9': ['1280x720', '2560x1440', '4096x2304', '5120x2880'],
+    '9:16': ['720x1280', '1440x2560', '2304x4096', '2880x5120'],
+    '1:1': ['1024x1024', '2048x2048', '3072x3072', '4096x4096'],
+    '4:3': ['1152x864', '2304x1728', '3456x2592', '4608x3456'],
+    '3:4': ['864x1152', '1728x2304', '2592x3456', '3456x4608']
+  };
+
+  function getSeedreamSize(model, input, metadata = {}) {
+    if (!/(?:^|[^a-z])(?:seedream|seed[-_ ]?dream)(?=$|[^a-z]|v\d)/i.test(model) ||
+        metadata.imageProtocol === 'gemini' || input.output_format === 'gif') return;
+    const aspect = input.aspect_ratio;
+    if (!Object.hasOwn(SEEDREAM_SIZES, aspect)) return;
+    const [x, y] = aspect.split(':').map(Number);
+    const matchingSize = value => {
+      const match = String(value).match(/^(\d+)\s*[x×]\s*(\d+)$/i);
+      if (!match) return;
+      const [, w, h] = match.map(Number);
+      if (w && h && Math.abs(w / h - x / y) <= 0.01) return `${w}x${h}`;
+    };
+    const explicit = matchingSize(input.size);
+    if (explicit) return explicit;
+    const tier = String(input.resolution || input.size || '').trim().match(/^([1-4])\s*k$/i);
+    if (!tier) {
+      const supplied = [...(metadata.sizes || []), ...(metadata.resolutions || [])].map(matchingSize).find(Boolean);
+      if (supplied) return supplied;
+    }
+    const defaultTier = /dream[-_ ]?v?3(?:\D|$)/i.test(model) ? 1 : 2;
+    return SEEDREAM_SIZES[aspect][Number(tier?.[1] || defaultTier) - 1];
+  }
+
   async function submitProviderImage(provider, model, prompt, input, signal) {
     const protocol = provider.imageProtocol;
     if (protocol !== 'gemini') {
@@ -869,7 +904,13 @@
     // Resolve the selected API group before awaiting; never send the local selection key upstream.
     const provider = configuredProvider(operation, model, apiProfileId);
     model = model || provider.model;
-    if (operation === 'image') provider.imageProtocol = imageProtocolFor({ ...provider, imageProtocol: imageProtocol || provider.imageProtocol }, provider.model);
+    if (operation === 'image') {
+      provider.imageProtocol = imageProtocolFor({ ...provider, imageProtocol: imageProtocol || provider.imageProtocol }, provider.model);
+      const size = getSeedreamSize(provider.model, input, {
+        ...provider.modelMetadata?.[provider.model], imageProtocol: provider.imageProtocol
+      });
+      if (size) input = { ...input, size };
+    }
     const task = {
       id: uid(), requestId: requestId || uid('request_'), mode, operation, model,
       apiProfileId: provider.profileId || '', providerModel: provider.model,
@@ -1469,6 +1510,7 @@
     refreshWallet: async () => localWallet,
     getWalletLedger: async () => [],
     createGeneration,
+    getSeedreamSize,
     getRegenerationSnapshot: taskId => {
       const snapshot = regenerationSnapshots.get(taskId);
       return snapshot ? clone(snapshot) : null;
@@ -1566,8 +1608,5 @@
         resultNode.textContent = tests.map(item => `${item.name === 'video' ? '视频' : item.name === 'image' ? '图片' : 'LLM'}：${item.message}`).join(' ｜ ');
       }
     });
-    if (!hasAnyConfiguredProvider()) {
-      window.setTimeout(() => window.openApiConfigModal?.(), 900);
-    }
   });
 })();

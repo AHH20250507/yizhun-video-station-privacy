@@ -1,13 +1,13 @@
-import sys,os,json,zipfile
+import sys,os,json,zipfile,tempfile
 from pathlib import Path
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright,expect
 from pptx import Presentation
 url=sys.argv[1] if len(sys.argv)>1 else 'http://127.0.0.1:8795/'
-out=Path(os.environ.get('LOCALAPPDATA','C:/Users/EDY/AppData/Local'))/'hermes/cache/scratch/editable-qa';out.mkdir(parents=True,exist_ok=True)
+out=Path(os.environ.get('YIZHUN_TEST_OUTPUT', tempfile.gettempdir()))/'editable-qa';out.mkdir(parents=True,exist_ok=True)
 scene={'width':1600,'height':900,'slides':[{'background':'#FFFFFF','elements':[{'type':'rect','x':50,'y':60,'width':500,'height':200,'fill':'#2266CC'},{'type':'text','x':80,'y':100,'width':400,'height':100,'text':'Editable 测试','fontSize':40,'fill':'#FFFFFF'},{'type':'ellipse','x':700,'y':100,'width':200,'height':200,'fill':'#F29944'}]}]}
 with sync_playwright() as pw:
- browser=pw.chromium.launch(executable_path=os.environ.get('YIZHUN_CHROME','C:/Program Files/Google/Chrome/Application/chrome.exe'),headless=True)
+ browser=pw.chromium.launch(executable_path=os.environ.get('YIZHUN_CHROME') or None,headless=True)
  ctx=browser.new_context(viewport={'width':1200,'height':900},permissions=['clipboard-read','clipboard-write']);page=ctx.new_page();page.set_default_timeout(10000);page.set_default_navigation_timeout(30000)
  errors=[];requests=[];pending=[];mode={'hold':False,'bad':False}
  page.on('pageerror',lambda e:errors.append(str(e)))

@@ -22,7 +22,7 @@ class ReferenceUploadUI(unittest.TestCase):
         threading.Thread(target=cls.server.serve_forever, daemon=True).start()
         cls.origin = os.environ.get('YIZHUN_TEST_URL', f'http://127.0.0.1:{cls.server.server_port}').rstrip('/')
         cls.pw = sync_playwright().start()
-        cls.browser = cls.pw.chromium.launch(executable_path=os.environ.get('YIZHUN_CHROME', 'C:/Program Files/Google/Chrome/Application/chrome.exe'), headless=True)
+        cls.browser = cls.pw.chromium.launch(executable_path=os.environ.get('YIZHUN_CHROME') or None, headless=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -95,7 +95,7 @@ class ReferenceUploadUI(unittest.TestCase):
         card = self.page.locator('.ref-media-upload-card')
         self.assertEqual(card.count(), 1, 'selected file must appear before upload resolves')
         expect(card).to_contain_text('准备中')
-        expect(card.locator('progress')).not_to_have_attribute('value')
+        self.assertIsNone(card.locator('progress').get_attribute('value'))
         expect(self.page.locator('#btnSubmitAiChat')).to_be_disabled()
         self.assertEqual(self.page.evaluate('state.chatRefMediaList.length'), 0)
         self.assertEqual(self.page.evaluate('uploadCalls[0].options.operation'), 'video')
@@ -105,7 +105,7 @@ class ReferenceUploadUI(unittest.TestCase):
         expect(card).to_contain_text('正在上传 37%')
         self.page.evaluate("""() => uploadCalls[0].progress(null,{stage:'processing',localOnly:false})""")
         expect(card).to_contain_text('供应商处理中')
-        expect(card.locator('progress')).not_to_have_attribute('value')
+        self.assertIsNone(card.locator('progress').get_attribute('value'))
         self.finish()
         self.page.wait_for_function('() => state.chatRefMediaList.length === 1')
         expect(self.page.locator('#aiRefMediaList')).to_contain_text('上传完成')
@@ -212,7 +212,7 @@ class ReferenceUploadUI(unittest.TestCase):
         self.page.locator('#chatMediaInput').set_input_files({'name':'pixel.png','mimeType':'image/png','buffer':bytes.fromhex('89504e470d0a1a0a')})
         self.page.wait_for_function('() => uploadCalls.length===1')
         self.assertTrue(self.page.evaluate('uploadCalls[0].options.operation === undefined'))
-        expect(self.page.locator('.ref-media-upload-card progress')).not_to_have_attribute('value')
+        self.assertIsNone(self.page.locator('.ref-media-upload-card progress').get_attribute('value'))
         self.finish()
         self.page.wait_for_function('() => state.chatRefMediaList.length===1')
         expect(self.page.locator('#aiRefMediaList')).to_contain_text('已载入')

@@ -11,7 +11,7 @@ url=sys.argv[1] if len(sys.argv)>1 else 'http://127.0.0.1:'+str(server.server_po
 png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j8XcAAAAASUVORK5CYII=')
 try:
  with sync_playwright() as pw:
-  browser=pw.chromium.launch(executable_path=os.environ.get('YIZHUN_CHROME','C:/Program Files/Google/Chrome/Application/chrome.exe'),headless=True)
+  browser=pw.chromium.launch(executable_path=os.environ.get('YIZHUN_CHROME') or None,headless=True)
   ctx=browser.new_context();page=ctx.new_page();page.set_default_timeout(15000);page.set_default_navigation_timeout(45000)
   calls=[];errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
   def handler(r):

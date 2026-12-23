@@ -3,7 +3,7 @@ from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright,expect
 url=sys.argv[1] if len(sys.argv)>1 else 'http://127.0.0.1:8795/'
 with sync_playwright() as pw:
- browser=pw.chromium.launch(executable_path=os.environ.get('YIZHUN_CHROME','C:/Program Files/Google/Chrome/Application/chrome.exe'),headless=True)
+ browser=pw.chromium.launch(executable_path=os.environ.get('YIZHUN_CHROME') or None,headless=True)
  ctx=browser.new_context(viewport={'width':1100,'height':850})
  ctx.route('**/*',lambda r:r.continue_() if urlparse(r.request.url).netloc==urlparse(url).netloc else r.abort())
  ctx.add_init_script('''(() => {if(window!==window.top)return; const models=Array.from({length:45},(_,i)=>'model-'+String(i).padStart(2,'0'));const provider={baseUrl:'https://fixture.invalid/v1',apiKey:'local-fixture',model:models[0],models,profiles:[{id:'first',label:'主一',baseUrl:'https://fixture.invalid/v1',apiKey:'local-fixture',models}]};localStorage.setItem('vkb_standalone_provider_config_v2',JSON.stringify({image:provider,video:provider}));})();''')

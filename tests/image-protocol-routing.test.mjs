@@ -114,3 +114,76 @@ test('MJ task_not_exist is terminal for single and batch polling, with no later 
   const before=h.calls.length;await h.client.getGeneration(created.task.id);assert.equal(h.calls.length,before);assert.equal(h.calls.filter(q=>q.method==='POST').length,count);
  }
 });
+
+
+test('Seedream turns each UI ratio into an explicit raster even with no model metadata', async () => {
+  for (const model of ['SEEDREAM', 'doubao-seedream-4-5-251128', 'bytedance/seedream-v5.0-lite', '318-seedream-4.0']) {
+    const h = await harness(model);
+    for (const ratio of ['9:16', '16:9', '1:1', '3:4', '4:3']) {
+      const input = { aspect_ratio: ratio };
+      const {task} = await h.client.createGeneration({operation:'image', model, input});
+      const {body} = h.calls.at(-1);
+      assert.equal(body.aspect_ratio, ratio);
+      assert.match(body.size, /^\d+x\d+$/);
+      const [w,hgt] = body.size.split('x').map(Number);
+      const [x,y] = ratio.split(':').map(Number);
+      assert.equal(w*y,hgt*x);
+      assert.equal(task.input.size, body.size);
+      assert.equal(input.size, undefined);
+    }
+  }
+});
+
+test('Seedream uses the actual group model, pins batch/replay dimensions and preserves references', async () => {
+  const model = 'doubao-seedream-4-0-250828';
+  const h = await harness(model);
+  const config = h.client.getConfig().image;
+  h.client.saveConfig({image:{...config, profiles:[...config.profiles, {...config.profiles[0], id:'other', baseUrl:'https://other.invalid/v1'}]}});
+  const ref = 'https://images.invalid/ref.png';
+  const {task} = await h.client.createGeneration({operation:'image', mode:'canvas', model:`api-model:other:${model}`,
+    input:{aspect_ratio:'9:16', resolution:'4K', images:[ref], n:2}});
+  const snapshot = h.client.getRegenerationSnapshot(task.id);
+  await h.client.createGeneration(h.ctx.TaskRegeneration.toRequest(snapshot));
+  assert.equal(h.calls.length,4);
+  for (const call of h.calls) {
+    assert.equal(call.body.model,model);
+    assert.equal(call.body.size,'2880x5120');
+    assert.deepEqual(call.body.images,[ref]);
+    assert.match(call.url,/other\.invalid/);
+  }
+});
+
+test('Seedream respects compatible sizes, corrects stale landscape, and does not affect GIF or unrelated models', async () => {
+  const model = 'seedream-4.5';
+  const h = await harness(model);
+  for (const [options, expected] of [
+    [{size:'1600x2848'},'1600x2848'], [{size:'2848x1600'},'1440x2560'],
+    [{resolution:'3K'},'2304x4096'], [{size:'288x512',output_format:'gif'},'288x512'],
+    [{aspect_ratio:'auto'},undefined]
+  ]) {
+    await h.client.createGeneration({operation:'image', model, input:{aspect_ratio:'9:16',...options}});
+    assert.equal(h.calls.at(-1).body.size,expected);
+  }
+  for (const other of ['dream-model', 'seedance', 'notseedream', 'gpt-image-2']) {
+    const api=await harness(other);
+    await api.client.createGeneration({operation:'image', model:other, input:{aspect_ratio:'9:16'}});
+    assert.equal(api.calls[0].body.size, undefined);
+  }
+});
+
+test('Seedream uses matching provider pixels for auto, honors explicit protocol and leaves Gemini native', async () => {
+  const model = 'doubao-seedream-4-5';
+  const h = await harness(model);
+  const [profile] = h.client.getConfig().image.profiles;
+  const input = {aspect_ratio:'9:16'};
+  h.client.saveConfig({image:{profiles:[{...profile, imageProtocol:'async',
+    modelMetadata:{[model]:{sizes:['1920x1080', '1080×1920']}}}]}});
+  await h.client.createGeneration({operation:'image',model,input});
+  assert.equal(h.calls[0].body.size, '1080x1920');
+  assert.match(h.calls[0].url, /\/image\/generations$/);
+  await h.client.createGeneration({operation:'image',model,imageProtocol:'gemini',input});
+  const native = h.calls.at(-1).body;
+  assert.equal(native.size, undefined);
+  assert.deepEqual(native.generationConfig.imageConfig, {aspectRatio:'9:16'});
+  assert.equal(h.client.getSeedreamSize('seedream-3.0',input),'720x1280');
+});

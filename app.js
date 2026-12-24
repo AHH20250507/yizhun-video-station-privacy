@@ -185,6 +185,7 @@ const state = {
   chatRefMediaList: [],
   chatGenerationMode: localStorage.getItem('chat_generation_mode') === 'image' ? 'image' : 'video',
   chatImageAspect: localStorage.getItem('chat_image_aspect') || '16:9',
+  chatCustomImageSize: null,
   chatImageCount: Math.min(10, Math.max(1, parseInt(localStorage.getItem('chat_image_count') || '1', 10) || 1)),
   imageResultCache: new Map(),
   isBatchSelectingHistory: false,
@@ -934,6 +935,7 @@ function startNewLocalConversation() {
     aspect.dispatchEvent?.(new Event('change', { bubbles: true }));
   }
   state.chatImageAspect = '16:9';
+  state.chatCustomImageSize = null;
   const aspectSegment = document.getElementById('chatImageAspectSegment');
   if (aspectSegment) {
     aspectSegment.dataset.value = '16:9';
@@ -3494,6 +3496,7 @@ function getImageFormatOptions(mode, model) {
 
 function captureChatImageSettings() {
   const settings = {};
+  if (state.chatCustomImageSize) settings.customSize = { ...state.chatCustomImageSize };
   for (const field of ['resolution', 'quality', 'format']) {
     const select = document.getElementById(field === 'resolution' ? 'chatImageResolutionSelect' : field === 'quality' ? 'chatImageQualitySelect' : 'chatImageFormatSelect');
     if (select?.dataset.manualValue !== undefined) {
@@ -3505,6 +3508,8 @@ function captureChatImageSettings() {
 }
 
 function restoreChatImageSettings(model, aspectRatio, settings = {}) {
+  state.chatImageAspect = aspectRatio;
+  state.chatCustomImageSize = settings.customSize ? { ...settings.customSize } : null;
   for (const field of ['resolution', 'quality', 'format']) {
     const select = document.getElementById(field === 'resolution' ? 'chatImageResolutionSelect' : field === 'quality' ? 'chatImageQualitySelect' : 'chatImageFormatSelect');
     if (!select) continue;
@@ -3521,6 +3526,56 @@ function getImageCapabilityDescription(metadata, field, unknown) {
   if (source === 'official-no-quality') return '官方不提供独立品质参数';
   if (source === 'official-spec') return '官方规格·转发兼容以供应商为准' + (field === 'resolution' && metadata.resolutionExperimentalAbove ? '；超2560×1440属官方实验规格' : '');
   return unknown ? '能力未知，使用供应商默认' : '供应商返回的模型参数';
+}
+
+function imageSizeContext(mode, model, format) {
+  const metadata = getServerModels(mode, 'image').find(item => item.model === model)?.metadata || {};
+  return { mode, model, metadata, format };
+}
+
+function applyImageDimensions(selection, value, mode) {
+  const context = imageSizeContext(mode, selection.model, selection.output_format);
+  const plan = ImageDimensions.plan(value, context);
+  selection.customSize = { ...value };
+  selection.sizeError = plan.error;
+  selection.aspectRatio = plan.aspectRatio;
+  selection.size = plan.size;
+  delete selection.resolution;
+  return plan;
+}
+
+function editChatImageSize() {
+  const model = getPreferredServerModel('creation', 'image', state.apiConfig.imageModel);
+  const context = imageSizeContext('creation', model, document.getElementById('chatImageFormatSelect')?.value);
+  ImageDimensions.open(state.chatCustomImageSize, context, value => {
+    state.chatCustomImageSize = value;
+    syncChatImageResolutionControl(model);
+    updateCreationPricePreview();
+  });
+}
+
+function renderChatImageSize(selection, fallbackAspect) {
+  const custom = state.chatCustomImageSize;
+  const plan = custom && applyImageDimensions(selection, custom, 'creation');
+  const edit = document.getElementById('chatCustomSize');
+  edit.textContent = plan?.label || '自定义尺寸';
+  edit.setAttribute('aria-pressed', String(!!custom));
+  edit.title = custom ? '编辑自定义尺寸，或点击下方任一比例恢复常规模式' : '选择纸张或输入宽高';
+  const pixels = document.getElementById('chatCustomPixels');
+  const caption = document.querySelector('#chatImageResolutionGroup label');
+  caption.htmlFor = custom ? 'chatCustomPixels' : 'chatImageResolutionSelect';
+  caption.textContent = custom ? '目标尺寸' : '分辨率';
+  pixels.hidden = !custom;
+  pixels.textContent = custom ? plan.target?.replace('x', ' × ') || '修改尺寸' : '';
+  pixels.title = custom ? `编辑目标尺寸${custom.unit === 'mm' ? ` · ${custom.width} × ${custom.height} mm · ${custom.ppi} PPI` : ''}` : '';
+  // Retain the last standard ratio and tier for the return trip. Neither is
+  // used in the custom request, even if the new ratio matches a preset.
+  const segment = document.getElementById('chatImageAspectSegment');
+  segment.dataset.value = custom ? 'custom' : fallbackAspect;
+  segment.querySelectorAll('.segment-btn').forEach(btn => btn.classList.toggle('active', !custom && btn.dataset.value === fallbackAspect));
+  const notice = document.getElementById('chatSizeNotice');
+  notice.textContent = getChatGenerationMode() !== 'image' ? '' : plan?.error || (plan?.fitted
+    ? `按 ${plan.size.replace('x', ' × ')} px 生成，可另存为 ${pixels.textContent} px。` : '');
 }
 
 function syncChatImageResolutionControl(model, aspectRatio = el.chatImageAspectSelect?.value || state.chatImageAspect || '16:9') {
@@ -3596,6 +3651,7 @@ function syncChatImageResolutionControl(model, aspectRatio = el.chatImageAspectS
     }
   }
   if (typeof window !== 'undefined' && window.EditableGeneration) result.editableModel = window.EditableGeneration.syncControls(result.output_format);
+  if (document.getElementById('chatCustomSize')) renderChatImageSize(result, aspectRatio);
   return result;
 }
 
@@ -3953,6 +4009,7 @@ function syncChatGenerationMode(mode, options = {}) {
 }
 
 function initAppleControls() {
+  for (const id of ['chatCustomSize', 'chatCustomPixels']) document.getElementById(id)?.addEventListener('click', editChatImageSize);
   // 1. Apple Segment Controls
   document.querySelectorAll('.apple-segment-control').forEach(segment => {
     const hiddenInput = segment.querySelector('input[type="hidden"]');
@@ -3975,6 +4032,7 @@ function initAppleControls() {
         } else if (segment.id === 'chatGenerationModeSegment') {
           syncChatGenerationMode(val);
         } else if (segment.id === 'chatImageAspectSegment') {
+          state.chatCustomImageSize = null;
           state.chatImageAspect = val;
           localStorage.setItem('chat_image_aspect', val);
           syncChatImageResolutionControl(state.apiConfig.imageModel, val);
@@ -8196,6 +8254,10 @@ async function handleAiChatSubmit() {
   const imageSelection = generationMode === 'image'
     ? syncChatImageResolutionControl(getPreferredServerModel('creation', 'image', state.apiConfig.imageModel), imageAspectRatio)
     : null;
+  if (imageSelection?.sizeError) {
+    document.getElementById('chatCustomSize').focus();
+    return;
+  }
   const imageCount = clampImageCount(el.chatImageCountInput?.value || state.chatImageCount || 1);
   const duration = clampVideoDuration(el.chatDurationSelect.value, 5);
   if (!text && refMediaList.length === 0) {
@@ -8238,7 +8300,7 @@ async function handleAiChatSubmit() {
       appendAiUserBubble(text, imageRefs);
       el.aiChatTextarea.value = '';
       clearAllChatMediaRefs();
-      void submitChatImageGeneration(promptText, imageRefs, imageAspectRatio, originSessionId, imageCount, imageSelection)
+      void submitChatImageGeneration(promptText, imageRefs, imageSelection.aspectRatio || imageAspectRatio, originSessionId, imageCount, imageSelection)
         .catch(error => console.error('Chat image generation failed:', error))
         .finally(syncCreationSubmitButtonState);
       return;
@@ -8366,6 +8428,7 @@ function cleanChatImageResponse(card) {
 
 function createChatImageResultCard(container, taskId, promptText, model, aspectRatio, count = 1, imageSelection = {}) {
   const card = document.createElement('div');
+  const dimensions = imageSelection.customSize && ImageDimensions.measure(imageSelection.customSize);
   card.className = 'chat-image-generation-card';
   card.id = `task-card-${taskId}`;
   card.innerHTML = `
@@ -8378,7 +8441,7 @@ function createChatImageResultCard(container, taskId, promptText, model, aspectR
       </span>
     </div>
     <div style="font-size: 0.775rem; color: var(--text-muted); margin: 8px 0;">
-      模型: <code>${escapeHTML(model.startsWith('api-model:') ? getServerModelLabel('creation', 'image', model) : model)}</code> | 比例: ${escapeHTML(aspectRatio)} | 分辨率: ${escapeHTML(imageSelection.size || imageSelection.resolution || '模型默认 / 自动')} | 品质: ${escapeHTML(imageSelection.quality || '模型默认 / 自动')} | 数量: ${count} 张${imageSelection.output_format ? ` | 格式: ${escapeHTML(imageSelection.output_format.toUpperCase())}${imageSelection.frame_count ? ` · ${escapeHTML(String(imageSelection.frame_count))} 帧 · ${escapeHTML(String(imageSelection.frame_duration_ms))}ms/帧` : ''}` : ''}
+      模型: <code>${escapeHTML(model.startsWith('api-model:') ? getServerModelLabel('creation', 'image', model) : model)}</code> | ${dimensions ? `目标: ${escapeHTML(dimensions.label)}${dimensions.target === imageSelection.size ? '' : ` · ${escapeHTML(dimensions.target)}`}` : `比例: ${escapeHTML(aspectRatio)}`} | 分辨率: ${escapeHTML(imageSelection.size || imageSelection.resolution || '模型默认 / 自动')} | 品质: ${escapeHTML(imageSelection.quality || '模型默认 / 自动')} | 数量: ${count} 张${imageSelection.output_format ? ` | 格式: ${escapeHTML(imageSelection.output_format.toUpperCase())}${imageSelection.frame_count ? ` · ${escapeHTML(String(imageSelection.frame_count))} 帧 · ${escapeHTML(String(imageSelection.frame_duration_ms))}ms/帧` : ''}` : ''}
     </div>
     <div class="chat-image-batch-progress" id="chat-image-target-${taskId}"></div>
   `;
@@ -8662,6 +8725,15 @@ async function renderChatImageCardResult(card, task, imageSources = []) {
       const { naturalWidth: width, naturalHeight: height } = image;
       if (!width || !height) return;
       const label = image.closest('.chat-image-result-item').querySelector('.chat-image-result-number');
+      const custom = task.options?.customSize;
+      if (custom) {
+        const requested = task.options.size;
+        const mismatch = `${width}x${height}` !== requested;
+        label.textContent += ` · ${width} × ${height}${mismatch ? ` · 与请求尺寸 ${requested.replace('x', ' × ')} 不符` : ''}`;
+        if (mismatch) label.classList.add('ratio-mismatch');
+        addSizedImageDownload(image, task, custom);
+        return;
+      }
       const ratio = task.options?.aspectRatio || task.input?.aspect_ratio || '';
       const [x, y] = ratio.split(':').map(Number);
       const mismatch = x && y && Math.abs(width * y / (height * x) - 1) > 0.03;
@@ -8681,7 +8753,7 @@ async function submitChatImageGeneration(promptText, refMediaList, aspectRatio, 
   if (['svg', 'pptx'].includes(imageSelection?.output_format)) {
     return window.EditableGeneration.submit({ prompt: promptText, refs: refMediaList, aspectRatio, sessionId: originSessionId, count, format: imageSelection.output_format, model: imageSelection.editableModel });
   }
-  const { model, size, resolution, quality, output_format, frame_count, frame_duration_ms } = imageSelection;
+  const { model, size, customSize, resolution, quality, output_format, frame_count, frame_duration_ms } = imageSelection;
   const normalizedCount = clampImageCount(count);
   if (!model) {
     showToast('暂无可用图片模型，请联系管理员启用模型', 'error');
@@ -8700,7 +8772,7 @@ async function submitChatImageGeneration(promptText, refMediaList, aspectRatio, 
     imageResolution: resolution,
     status: 'in_progress',
     progress: 10,
-    options: { generationMode: 'image', model, aspectRatio, size, resolution, quality, output_format, frame_count, frame_duration_ms, count: normalizedCount, refMediaList: clone(refMediaList) },
+    options: { generationMode: 'image', model, aspectRatio, size, customSize, resolution, quality, output_format, frame_count, frame_duration_ms, count: normalizedCount, refMediaList: clone(refMediaList) },
     count: normalizedCount,
     providerJobs: window.STANDALONE_MODE && normalizedCount > 1
       ? Array.from({ length: normalizedCount }, (_, index) => ({ index, status: index < 3 ? 'running' : 'queued', output: {}, errorMessage: null }))
@@ -8729,6 +8801,7 @@ async function submitChatImageGeneration(promptText, refMediaList, aspectRatio, 
       void SessionSystem.trackTask(task).catch(error => console.warn('Image batch progress save failed:', error));
     };
     const generated = await apiGenerateCanvasImage(promptText, imageSources, {
+      customSize,
       size,
       resolution,
       quality,
@@ -8858,6 +8931,43 @@ function getGeneratedFileStem(task, prefix) {
   const taskPart = String(task?.taskId || Date.now()).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16) || String(Date.now());
   const itemSuffix = Number.isInteger(task?.imageIndex) ? `_${task.imageIndex + 1}` : '';
   return `${prefix}_${taskPart}${itemSuffix}`;
+}
+
+function addSizedImageDownload(image, task, value) {
+  const { w, h, target, paper } = ImageDimensions.measure(value);
+  const convert = w !== image.naturalWidth || h !== image.naturalHeight;
+  if (!target || (!convert && value.unit !== 'mm')) return;
+  const item = image.closest('.chat-image-result-item');
+  const original = item.querySelector('.btn-download-chat-image');
+  original.textContent = '下载原图';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'btn btn-primary btn-sm btn-sized-png';
+  button.textContent = `另存为 ${paper || target.replace('x', '×')} PNG`;
+  original.after(button);
+  const note = document.createElement('div');
+  note.className = 'size-notice';
+  note.setAttribute('role', 'status');
+  const description = [target.replace('x', ' × ') + ' px'];
+  if (value.unit === 'mm') description.push(`${value.ppi} PPI`);
+  if (convert) description.push('等比缩放，比例不同时补白');
+  note.textContent = description.join(' · ');
+  item.appendChild(note);
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      const blob = await ImageDimensions.exportPng(image, value);
+      const url = URL.createObjectURL(blob);
+      const stem = getGeneratedFileStem({ ...task, imageIndex: Number(original.dataset.imageIndex) }, 'image');
+      try { triggerBrowserDownload(url, `${stem}_${target}.png`); }
+      finally { setTimeout(() => URL.revokeObjectURL(url), 60000); }
+      note.textContent = description.join(' · ');
+    } catch {
+      note.textContent = '浏览器无法读取或转换此图片，请下载原图后调整尺寸。';
+    } finally {
+      button.disabled = false;
+    }
+  };
 }
 
 async function downloadGeneratedImage(source, task) {
@@ -9286,13 +9396,17 @@ async function regenerateGenerationTask(taskId, button = null) {
       if (!sourceNode) throw new Error('原画布节点已不可用');
       canvasNode = { ...clone(sourceNode), id: `node_${newId}`, x: sourceNode.x + (sourceNode.width || 340) + 32, y: sourceNode.y, status: 'generating', progress: 5, taskId: newId, imgUrl: '', videoUrl: '', imageResultId: null, localMediaId: null, errorMsg: '', regenerationRefs: clone(snapshot.refMediaList), regenerationPrompt: request.prompt };
       ['mediaReference', 'mediaId', 'imageUrl', 'images', 'outputUrl', 'imageResultIds', 'videoResultId', 'videoResultIds', 'audioUrl', 'audios', 'videos', 'output', 'backendTaskId', 'requestId'].forEach(key => delete canvasNode[key]);
+      if (request.operation === 'image') {
+        canvasNode.customImageSize = original?.options?.customSize;
+        if (!canvasNode.customImageSize) canvasNode.imageAspectRatio = aspectRatio;
+      }
       addCanvasNode(canvasNode);
       if (request.input.client_context) request.input.client_context = { ...request.input.client_context, session_id: sessionId, node_id: canvasNode.id };
     } else {
       appendAiUserBubble(request.prompt, snapshot.refMediaList);
       const box = appendAiAssistantBubble(request.operation === 'image' ? '' : '正在使用原提示词和原参考素材创建新任务。');
       card = request.operation === 'image'
-        ? createChatImageResultCard(box, newId, request.prompt, request.model, aspectRatio, request.input.n || request.count || 1, request.input)
+        ? createChatImageResultCard(box, newId, request.prompt, request.model, aspectRatio, request.input.n || request.count || 1, original?.options?.customSize ? { ...request.input, customSize: original.options.customSize } : request.input)
         : createChatGenCard(box, newId, request.prompt, request.model, aspectRatio, request.duration, 'queued', 0);
       const details = renderTaskReferenceDetails(request.prompt, snapshot.refMediaList, request.operation);
       if (details) card.insertAdjacentHTML('beforeend', details);
@@ -11320,10 +11434,39 @@ function getMultiAngleGenerationPoses() {
   return poses.flatMap(pose => Array.from({ length: count }, () => ({ ...pose })));
 }
 
+function multiAngleDimensions() {
+  return ImageDimensions.plan(multiAngleState.customImageSize, imageSizeContext('multi-angle', getMultiAngleModel()));
+}
+
+function changeMultiAngleSize(event) {
+  const select = event.target;
+  const current = multiAngleState.customImageSize;
+  const option = select.querySelector('[value="custom"]');
+  if (select.value === 'edit') {
+    select.value = current ? 'custom' : multiAngleState.lastAspect || '16:9';
+    ImageDimensions.open(current, imageSizeContext('multi-angle', getMultiAngleModel()), value => {
+      multiAngleState.customImageSize = value;
+      const { paper, target } = ImageDimensions.measure(value);
+      option.textContent = `${paper ? paper + ' · ' : ''}${target.replace('x', '×')}`;
+      select.value = 'custom';
+      select.querySelector('[value="edit"]').textContent = '修改尺寸…';
+      updateMultiAnglePricePreview();
+    });
+    return;
+  }
+  multiAngleState.customImageSize = null;
+  multiAngleState.lastAspect = select.value;
+  select.querySelector('[value="edit"]').textContent = '自定义尺寸…';
+  updateMultiAnglePricePreview();
+}
+
 function updateMultiAngleGenerateState() {
   const button = document.getElementById('btnMultiAngleGenerate');
   if (!button) return;
-  button.disabled = multiAngleState.generating || !multiAngleState.source || !getMultiAngleModel();
+  const error = multiAngleState.customImageSize && multiAngleDimensions().error;
+  const notice = document.getElementById('multiAngleSizeNotice');
+  if (notice) notice.textContent = error || '';
+  button.disabled = !!error || multiAngleState.generating || !multiAngleState.source || !getMultiAngleModel();
   const label = button.querySelector('span');
   const count = getMultiAngleGenerationPoses().length;
   if (label) label.textContent = multiAngleState.generating ? '正在生成...' : `生成 ${count} 张图片`;
@@ -11556,7 +11699,7 @@ async function runMultiAnglePose(pose, result, submission = {}) {
       operation: 'image',
       model,
       prompt,
-      input: { aspect_ratio: aspect, images: [source], n: 1 },
+      input: { ...(submission.size ? { size: submission.size } : { aspect_ratio: aspect }), images: [source], n: 1 },
       regenerationRefs,
       count: 1,
       requestId
@@ -11596,7 +11739,9 @@ async function generateMultiAngleImages() {
   if (!multiAngleState.source) return showToast('请先上传原始图片', 'warning');
   const model = getMultiAngleModel();
   if (!model) return showToast('暂无可用的多角度图片模型，请在 API 设置中接入', 'error');
-  const submission = { model, aspect: document.getElementById('multiAngleAspect')?.value || '16:9', source: multiAngleState.source };
+  const custom = multiAngleState.customImageSize && multiAngleDimensions();
+  if (custom?.error) return updateMultiAngleGenerateState();
+  const submission = { model, size: custom?.size, aspect: custom?.aspectRatio || document.getElementById('multiAngleAspect')?.value || '16:9', source: multiAngleState.source };
   const poses = getMultiAngleGenerationPoses();
   multiAngleState.generating = true;
   updateMultiAngleGenerateState();
@@ -11770,7 +11915,7 @@ function initMultiAngleCreator() {
     syncMultiAngleControls();
     updateMultiAngleGenerateState();
   });
-  document.getElementById('multiAngleAspect')?.addEventListener('change', updateMultiAnglePricePreview);
+  document.getElementById('multiAngleAspect')?.addEventListener('change', changeMultiAngleSize);
   const countInput = document.getElementById('multiAngleCount');
   countInput?.addEventListener('input', updateMultiAngleGenerateState);
   countInput?.addEventListener('change', () => {
@@ -14195,6 +14340,7 @@ async function apiGenerateCanvasImage(prompt, imageSources, imageOptions = {}) {
   const mode = imageOptions.mode || 'creation';
   const model = getPreferredServerModel(mode, 'image', imageOptions.model || state.apiConfig.imageModel);
   const size = imageOptions.size;
+  if (imageOptions.customSize && (imageOptions.sizeError || !size)) throw new Error(imageOptions.sizeError || '请重新选择尺寸。');
   const gifSettings = imageOptions.output_format === 'gif' ? getGifGenerationSettings(imageOptions.aspectRatio) : null;
   if (!model) throw new Error(`${mode === 'canvas' ? '画布' : '创作'}模式暂无可用图片模型，请联系管理员启用模型`);
   const created = await BackendClient.createGeneration({
@@ -14204,10 +14350,10 @@ async function apiGenerateCanvasImage(prompt, imageSources, imageOptions = {}) {
     prompt: prompt || '基于所有参考图片生成一张风格与主体一致的新图片',
     input: {
       ...(gifSettings || (size ? { size } : {})),
-      ...(imageOptions.resolution && imageOptions.output_format !== 'gif' ? { resolution: imageOptions.resolution } : {}),
+      ...(!imageOptions.customSize && imageOptions.resolution && imageOptions.output_format !== 'gif' ? { resolution: imageOptions.resolution } : {}),
       ...(imageOptions.output_format ? { output_format: imageOptions.output_format } : {}),
       ...(imageOptions.quality ? { quality: imageOptions.quality } : {}),
-      ...(imageOptions.aspectRatio ? { aspect_ratio: imageOptions.aspectRatio } : {}),
+      ...(!imageOptions.customSize && imageOptions.aspectRatio ? { aspect_ratio: imageOptions.aspectRatio } : {}),
       images: imageSources || [],
       n: mode === 'creation' ? clampImageCount(imageOptions.count || 1) : 1,
       ...(mode === 'canvas' ? {
@@ -14368,6 +14514,7 @@ async function runCanvasImageGeneration(nodeId) {
   const node = canvasState.nodes.find(item => item.id === nodeId && item.type === 'asset');
   if (!node || ['submitting', 'generating'].includes(node.status)) return;
   const imageSelection = getCanvasImageSelection(node);
+  if (imageSelection.sizeError) return;
   node.status = 'submitting';
   node.progress = 5;
   node.errorMsg = '';
@@ -15185,6 +15332,7 @@ function getCanvasImageSelection(node) {
   if (node.imageOutputFormat) selection.output_format = node.imageOutputFormat;
   if (selection.output_format === 'gif') { Object.assign(selection, getGifGenerationSettings(aspectRatio)); delete selection.resolution; node.imageResolution = ''; }
   if (!sameModel) node.imageQualityAuto = false;
+  if (node.customImageSize) applyImageDimensions(selection, node.customImageSize, 'canvas');
   return selection;
 }
 
@@ -15201,18 +15349,40 @@ function renderCanvasImageControls(node, isGenerating) {
     const description = escapeHTML((field === 'resolution' && preset ? `按 ${selection.aspectRatio} 提交 ${preset} 像素` : field === 'quality' && qualities.some(option => option.userDefault) ? '按你的偏好默认 high，非官方独立品质能力声明；转发兼容以供应商为准。' : getImageCapabilityDescription(metadata, field, unknown)) + (metadata[field === 'resolution' ? 'resolutionSourceUrl' : 'qualitySourceUrl'] ? '\n' + metadata[field === 'resolution' ? 'resolutionSourceUrl' : 'qualitySourceUrl'] : ''));
     return `<button type="button" class="image-capability-note" title="${description}" aria-label="${description}">!</button>`;
   };
+  const custom = node.customImageSize && ImageDimensions.measure(node.customImageSize);
   return `<div class="canvas-image-controls">
-    <label>比例<select aria-label="图片比例" onchange="updateCanvasImageControl('${escapeHTML(node.id)}', 'aspectRatio', this.value)" ${isGenerating ? 'disabled' : ''}>${['1:1', '16:9', '9:16', '4:3', '3:4'].map(value => `<option value="${value}" ${value === selection.aspectRatio ? 'selected' : ''}>${value}</option>`).join('')}</select></label>
-    <label>分辨率<select aria-label="图片分辨率" title="GIF 使用 512 像素长边、9 帧的小尺寸预设" onchange="updateCanvasImageControl('${escapeHTML(node.id)}', 'resolution', this.value)" ${isGenerating || selection.output_format === 'gif' ? 'disabled' : ''}><option value="" ${!node.imageResolution ? 'selected' : ''}>${preset ? `自动 · ${escapeHTML(preset)}` : '自动'}</option>${options.map(option => `<option value="${escapeHTML(option.value)}" ${option.value === node.imageResolution ? 'selected' : ''}>${escapeHTML(option.label)}</option>`).join('')}</select>${hint('resolution', !options.length)}</label>
+    <label>比例<select aria-label="图片比例" onchange="updateCanvasImageControl('${escapeHTML(node.id)}', 'aspectRatio', this.value, this)" ${isGenerating ? 'disabled' : ''}>${['1:1', '16:9', '9:16', '4:3', '3:4'].map(value => `<option value="${value}" ${!custom && value === selection.aspectRatio ? 'selected' : ''}>${value}</option>`).join('')}${custom ? `<option value="custom" selected hidden>${escapeHTML(custom.paper || '自定')}</option>` : ''}<option value="edit">自定义尺寸…</option></select></label>
+    ${custom ? `<label>目标尺寸<button type="button" class="size-edit" aria-haspopup="dialog" onclick="editCanvasSize('${escapeHTML(node.id)}')" ${isGenerating ? 'disabled' : ''}>${escapeHTML(custom.target?.replace('x', ' × ') || '修改尺寸')}</button></label>` : `
+    <label>分辨率<select aria-label="图片分辨率" title="GIF 使用 512 像素长边、9 帧的小尺寸预设" onchange="updateCanvasImageControl('${escapeHTML(node.id)}', 'resolution', this.value)" ${isGenerating || selection.output_format === 'gif' ? 'disabled' : ''}><option value="" ${!node.imageResolution ? 'selected' : ''}>${preset ? `自动 · ${escapeHTML(preset)}` : '自动'}</option>${options.map(option => `<option value="${escapeHTML(option.value)}" ${option.value === node.imageResolution ? 'selected' : ''}>${escapeHTML(option.label)}</option>`).join('')}</select>${hint('resolution', !options.length)}</label>`}
     <label>品质<select aria-label="图片品质" onchange="updateCanvasImageControl('${escapeHTML(node.id)}', 'quality', this.value)" ${isGenerating ? 'disabled' : ''}><option value="" ${!node.imageQuality ? 'selected' : ''}>自动</option>${qualities.map(option => `<option value="${escapeHTML(option.value)}" ${option.value === node.imageQuality ? 'selected' : ''}>${escapeHTML(option.value)}</option>`).join('')}</select>${hint('quality', !qualities.length)}</label>
     <label>格式<select aria-label="图片输出格式" title="GIF 仅支持生成接口，需供应商开通动图权限；512 像素长边、9 帧、每帧 200ms，转发兼容以供应商为准" onchange="updateCanvasImageControl('${escapeHTML(node.id)}', 'format', this.value)" ${isGenerating ? 'disabled' : ''}><option value="">自动</option>${formats.map(option => `<option value="${option.value}" ${option.value === node.imageOutputFormat ? 'selected' : ''}>${option.label}</option>`).join('')}</select></label>
+    ${selection.sizeError ? `<div class="size-notice" role="status">${escapeHTML(selection.sizeError)}</div>` : ''}
   </div>`;
 }
 
-function updateCanvasImageControl(nodeId, field, value) {
+function editCanvasSize(nodeId) {
   const node = canvasState.nodes.find(item => item.id === nodeId && item.type === 'asset');
   if (!node || ['submitting', 'generating'].includes(node.status)) return;
-  if (field === 'aspectRatio' && ['1:1', '16:9', '9:16', '4:3', '3:4'].includes(value)) node.imageAspectRatio = value;
+  const { model, output_format } = getCanvasImageSelection(node);
+  ImageDimensions.open(node.customImageSize, imageSizeContext('canvas', model, output_format), value => {
+    if (!canvasState.nodes.includes(node) || ['submitting', 'generating'].includes(node.status)) return;
+    node.customImageSize = value;
+    saveCanvasState();
+    renderCanvasNodesAndLines();
+  });
+}
+
+function updateCanvasImageControl(nodeId, field, value, control) {
+  const node = canvasState.nodes.find(item => item.id === nodeId && item.type === 'asset');
+  if (!node || ['submitting', 'generating'].includes(node.status)) return;
+  if (field === 'aspectRatio' && value === 'edit') {
+    control.value = node.customImageSize ? 'custom' : node.imageAspectRatio || '16:9';
+    return editCanvasSize(nodeId);
+  }
+  if (field === 'aspectRatio' && ['1:1', '16:9', '9:16', '4:3', '3:4'].includes(value)) {
+    node.imageAspectRatio = value;
+    delete node.customImageSize;
+  }
   if (field === 'resolution') {
     node.imageResolution = value;
     node.imageResolutionAuto = value === '';

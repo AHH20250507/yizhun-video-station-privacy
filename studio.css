@@ -344,3 +344,79 @@ body #viewCanvasMode, body #canvasWorkspace { background-color: #f6f7fa !importa
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* One size picker for the composer, canvas nodes and multi-angle inputs. */
+#chatCustomSize {
+  grid-area: 1 / 2; justify-self: end; height: 23px; margin-block: -4px -3px;
+  font-size: 12px; font-weight: 500; color: var(--primary); background: transparent;
+  border: none; border-radius: 7px; padding: 0 5px; cursor: pointer; white-space: nowrap;
+}
+#chatCustomSize::after { content: ' ＋'; font-size: 11px; }
+#chatCustomSize[aria-pressed=true]::after { content: ''; }
+#chatCustomSize:hover, #chatCustomSize[aria-pressed=true] { background: #e7f1ff; }
+#chatImageResolutionGroup:has(.size-edit:not([hidden])) :is(.image-capability-note,select) { display: none; }
+.size-edit:not([hidden]) {
+  display: flex; align-items: center; justify-content: space-between; grid-row: 2; grid-column: 1/-1; gap: 4px;
+  background: #f1f7ff; color: #0059b5; border: 1px solid #c9e0ff; border-radius: 10px; cursor: pointer;
+  width: 148px; min-width: 0; height: 36px; padding: 0 10px; font-size: 13px; white-space: nowrap;
+}
+.size-edit::after { content: ''; width: 12px; height: 12px; flex: none; background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='%230059b5' stroke-width='1.7' stroke-linejoin='round'%3E%3Cpath d='m3 13 11-11 4 4L7 17l-5 1 1-5Zm9-9 4 4'/%3E%3C/svg%3E"); }
+.size-edit:hover { border-color: var(--primary); }
+#canvasWorkspace .canvas-image-controls .size-edit { width: 100%; margin-top: 4px; height: 34px; font-size: 12px; padding: 0 6px; }
+#canvasWorkspace .canvas-image-controls > label { min-width: 0; }
+.size-notice:empty { display: none; }
+.size-notice { grid-column: 1 / -1; font-size: 12px; line-height: 1.5; color: #ad4a04; }
+#chatSizeNotice:not(:empty) { padding-bottom: 9px; }
+.chat-image-result-item:has(.btn-sized-png) .apple-card-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.chat-image-result-item .size-notice { margin-top: 6px; }
+#imageSizeDialog {
+  width: min(430px, calc(100vw - 28px)); max-width: none; max-height: calc(100dvh - 32px);
+  border: 0; border-radius: 24px; margin: auto; padding: 0; color: var(--ink); background: white;
+  box-shadow: 0 22px 90px #101b3933, 0 1px 5px #101b3910; overscroll-behavior: contain;
+}
+#imageSizeDialog::backdrop { background: #151d312e; backdrop-filter: blur(7px); }
+#imageSizeDialog form { margin: 0; padding: 24px; display: grid; gap: 18px; grid-template-columns: minmax(0,1fr); }
+#imageSizeDialog [hidden] { display: none; }
+#imageSizeDialog :where(header,footer,.size-choices,.size-density:not([hidden]),.size-preview) { display: flex; align-items: center; justify-content: space-between; }
+#imageSizeDialog button { cursor: pointer; }
+#imageSizeDialog h2 { margin: 0; font-size: 21px; letter-spacing: -.45px; font-weight: 650; }
+#imageSizeDialog header button { width: 30px; height: 30px; border-radius: 50%; border: none; color: #5e6571; background: var(--control); font-size: 22px; line-height: 1; }
+#imageSizeDialog .size-preview {
+  gap: 23px; justify-content: center; padding: 17px 10px; border-radius: 16px;
+  background: radial-gradient(circle at 30% 100%,#dcecff 0%,transparent 65%),linear-gradient(105deg,#f0f7ff,#f1f3fc);
+}
+#imageSizeDialog .size-outline { width: 82px; height: 82px; display: grid; place-items: center; flex-shrink: 0; }
+#imageSizeDialog .size-sheet { display: grid; place-items: center; overflow: hidden; border-radius: 3px; background: white; color: #2777cd; font-weight: 600; font-size: 14px; box-shadow: 0 4px 12px #17458420,0 0 0 1px #3f87d94d; }
+#imageSizeDialog .size-summary { font-weight: 650; font-size: 21px; font-variant-numeric: tabular-nums; letter-spacing: -.5px; }
+#imageSizeDialog .size-detail { font-size: 13px; color: #54647d; margin-top: 5px; }
+#imageSizeDialog .size-choices { gap: 16px; }
+#imageSizeDialog [role=group] { display: flex; flex: 1; gap: 3px; padding: 3px; border-radius: 11px; background: var(--control); }
+#imageSizeDialog [data-paper] { flex: 1; height: 32px; border: none; background: none; font-size: 14px; font-weight: 500; color: #434956; border-radius: 8px; }
+#imageSizeDialog [data-paper][aria-pressed=true] { background: white; color: var(--primary); box-shadow: 0 1px 4px #1d293926; font-weight: 600; }
+#imageSizeDialog :is(select,input) { display: block; height: 40px; padding: 0 10px; border-radius: 10px; background: #fff; color: var(--ink); border: 1px solid #d8dce4; font-size: 15px; min-width: 0; }
+#imageSizeDialog select { width: 110px; font-size: 14px; cursor: pointer; }
+#imageSizeDialog input { width: 100%; margin-top: 6px; font-variant-numeric: tabular-nums; }
+#imageSizeDialog label { color: #464c57; font-size: 13px; font-weight: 500; min-width: 0; }
+#imageSizeDialog .size-inputs { display: grid; grid-template-columns: 1fr 40px 1fr; align-items: end; gap: 7px; }
+#imageSizeDialog .size-swap { display: grid; place-items: center; height: 40px; border-radius: 10px; border: 0; color: #0067cd; background: none; }
+#imageSizeDialog .size-swap:hover, #imageSizeDialog header button:hover { background: #e6f1ff; }
+#imageSizeDialog .size-density span { color: var(--text-muted); margin: 0 auto 0 4px; }
+#imageSizeDialog .size-density input { width: calc((100% - 54px) / 2); margin: 0; }
+#imageSizeDialog .size-status { color: #606878; line-height: 1.6; font-size: 13px; }
+#imageSizeDialog .is-error { color: #a33909; }
+#imageSizeDialog footer { justify-content: flex-end; gap: 9px; }
+#imageSizeDialog footer button { min-width: 78px; height: 40px; padding-inline: 18px; font-size: 14px; }
+#imageSizeDialog button:disabled { opacity: .5; cursor: not-allowed; }
+@media (max-width: 768px) and (min-height: 611px) {
+  #chatCustomPixels { width: 100%; padding-inline: 7px; height: 40px; font-size: 12px; justify-content: space-evenly; }
+}
+@media (max-width: 480px) {
+  #imageSizeDialog form { padding: 19px; gap: 15px; }
+  #imageSizeDialog .size-preview { gap: 14px; }
+  #imageSizeDialog .size-summary { font-size: clamp(15px,4.6vw,20px); }
+  #imageSizeDialog .size-outline { width: 65px; height: 65px; }
+  #imageSizeDialog input { font-size: 16px; }
+  #imageSizeDialog .size-choices { gap: 8px; }
+  #imageSizeDialog [data-paper] { padding: 0 3px; }
+  #imageSizeDialog select { width: 100px; padding: 0 5px; }
+}

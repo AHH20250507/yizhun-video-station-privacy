@@ -9,7 +9,7 @@
   <link rel="alternate icon" type="image/png" href="assets/bear_head_icon_favicon.png?v=20260922_icon_b1">
   <link rel="apple-touch-icon" href="assets/bear_head_icon_favicon.png?v=20260922_icon_b1">
   <link rel="stylesheet" href="style.css?v=studio2" data-page-node-id="vFPAu8LOXyrQ2FOCB82zUI">
-  <link rel="stylesheet" href="studio.css?v=studio2">
+  <link rel="stylesheet" href="studio.css?v=dimensions1">
 </head>
 <body class="light-theme standalone-mode privacy-ephemeral-mode" data-page-node-id="qMZYXaYnZY4eOYAn3gvUpk">
   <!-- 账号登录覆盖层 -->
@@ -292,6 +292,7 @@
               </div>
               <div class="prompt-heading"><span id="promptCaption">画面描述</span><span class="prompt-shortcut">Enter 发送 · Shift + Enter 换行</span></div>
               <div id="aiChatTextarea" class="ai-chat-prompt-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="创作提示词" data-placeholder="描述你想要生成的视频画面（例如：一条在森林清澈溪流中游动的锦鲤，阳光穿透水面...）" data-page-node-id="mtTSDZLwksAFr3GGCuQRex"></div>
+              <div id="chatSizeNotice" class="size-notice" role="status"></div>
               <div id="composerFeedback" class="composer-feedback" role="status"></div>
               <div class="composer-footer">
                 <div class="ai-params-row">
@@ -308,6 +309,7 @@
 
               <div class="param-group hidden" id="chatImageAspectGroup" data-page-node-id="G0BA2eGCzHQllaYUhUQFR8">
                 <label class="apple-param-label" data-page-node-id="lvsf73bvr4qWGtaeznkQQ5">比例</label>
+                <button type="button" id="chatCustomSize" class="size-link" aria-haspopup="dialog" aria-controls="imageSizeDialog" aria-pressed="false">自定义尺寸</button>
                 <div class="apple-segment-control" id="chatImageAspectSegment" data-value="16:9" data-page-node-id="hDUDTUDU8zoSg0tqWvVndb">
                   <button type="button" class="segment-btn active" data-value="16:9" data-page-node-id="UGBxTosqkTxsHMMP9tWVi1">16:9</button>
                   <button type="button" class="segment-btn" data-value="9:16" data-page-node-id="cKRl6tE2Bcl0Ou9KIGg2vt">9:16</button>
@@ -320,6 +322,7 @@
 
               <div class="param-group hidden" id="chatImageResolutionGroup">
                 <label class="apple-param-label" for="chatImageResolutionSelect">分辨率</label>
+                <button type="button" id="chatCustomPixels" class="size-edit" aria-haspopup="dialog" hidden></button>
                 <select class="image-resolution-select" id="chatImageResolutionSelect" aria-label="图片分辨率">
                   <option value="">模型默认 / 自动</option>
                 </select>
@@ -663,8 +666,9 @@
             <div class="multi-angle-control-section compact" data-page-node-id="GesqfztgtPqDupbLGzSjHI">
               <label class="multi-angle-field" data-page-node-id="FNzQ8DA9dlE7dn8F9z5Wnm"><span data-page-node-id="tFvLooAWx6cxthbCHxVfGp">补充提示词</span><textarea id="multiAnglePrompt" rows="2" maxlength="1000" placeholder="可选：补充背景、光线或构图要求，不需要重复填写角度"></textarea></label>
               <div class="multi-angle-setting-row" data-page-node-id="DvfhrFkcwIGmKgneJI8tBJ">
-                <label data-page-node-id="5wqw7vZHa0j3ChWe3uYT2R"><span data-page-node-id="CL5Aoo9dlgGko8mfrQ8KsT">图片比例</span><select id="multiAngleAspect" data-page-node-id="MKENjqmULUn2isBBF9A5uC"><option value="1:1" data-page-node-id="IqrYkA5XOBJY0Aa1z11niQ">1:1</option><option value="16:9" selected data-page-node-id="nEG4JYBhBvGFfD2lpiEWbI">16:9</option><option value="9:16" data-page-node-id="mkJDXtlkCmzbdYDWtZQKrB">9:16</option><option value="4:3" data-page-node-id="uNA7lxOnolosPqgALZIafr">4:3</option><option value="3:4">3:4</option></select></label>
+                <label data-page-node-id="5wqw7vZHa0j3ChWe3uYT2R"><span data-page-node-id="CL5Aoo9dlgGko8mfrQ8KsT">图片比例</span><select id="multiAngleAspect" data-page-node-id="MKENjqmULUn2isBBF9A5uC"><option value="1:1" data-page-node-id="IqrYkA5XOBJY0Aa1z11niQ">1:1</option><option value="16:9" selected data-page-node-id="nEG4JYBhBvGFfD2lpiEWbI">16:9</option><option value="9:16" data-page-node-id="mkJDXtlkCmzbdYDWtZQKrB">9:16</option><option value="4:3" data-page-node-id="uNA7lxOnolosPqgALZIafr">4:3</option><option value="3:4">3:4</option><option value="custom" hidden>自定义</option><option value="edit">自定义尺寸…</option></select></label>
                 <label data-page-node-id="ntVgq46k92v8uvX1PD1bXM"><span data-page-node-id="8G4jjMdPmRUQwIWl30pcrp">图片模型</span><select id="multiAngleModel" aria-label="图片模型" data-page-node-id="OMCF5G8Zt1zvtq5wlTggsJ"><option value="">读取中...</option></select></label>
+                <div id="multiAngleSizeNotice" class="size-notice" role="status"></div>
                 <label for="multiAngleCount"><span>每个角度生成张数</span><input type="number" id="multiAngleCount" min="1" max="10" value="1" step="1" inputmode="numeric" aria-label="每个角度生成张数" title="每个角度生成 1–10 张；生成按钮显示合计张数"></label>
               </div>
             </div>
@@ -1685,12 +1689,44 @@
     </div>
   </div>
 
+  <dialog id="imageSizeDialog" aria-labelledby="imageSizeTitle" aria-describedby="sizeStatus">
+    <form novalidate>
+      <header>
+        <h2 id="imageSizeTitle">自定义尺寸</h2>
+        <button type="button" data-dismiss aria-label="关闭尺寸设置">×</button>
+      </header>
+      <div class="size-preview">
+        <div class="size-outline" aria-hidden="true"><div class="size-sheet"></div></div>
+        <div aria-live="polite"><strong class="size-summary"></strong><div class="size-detail"></div></div>
+      </div>
+      <div class="size-choices">
+        <div role="group" aria-label="纸张预设">
+          <button type="button" data-paper="A5">A5</button>
+          <button type="button" data-paper="A4">A4</button>
+          <button type="button" data-paper="A3">A3</button>
+        </div>
+        <select name="unit" aria-label="尺寸单位"><option value="mm">毫米 mm</option><option value="px">像素 px</option></select>
+      </div>
+      <div class="size-inputs">
+        <label>宽度<input name="width" type="number" min="0" step="any" required></label>
+        <button type="button" class="size-swap" aria-label="交换宽高" title="交换宽高">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" aria-hidden="true"><path d="M3 8h17l-4-4M21 16H4l4 4"/></svg>
+        </button>
+        <label>高度<input name="height" type="number" min="0" step="any" required></label>
+      </div>
+      <label class="size-density">印刷精度 <span>PPI</span><input name="ppi" type="number" min="1" max="1200" step="1" inputmode="numeric" required></label>
+      <div id="sizeStatus" class="size-status" role="status"></div>
+      <footer><button type="button" class="btn btn-secondary" data-dismiss>取消</button><button type="submit" class="btn btn-primary">应用尺寸</button></footer>
+    </form>
+  </dialog>
+
   <script src="task-regeneration.js?v=native_image_protocols"></script>
   <script src="standalone-client.js?v=seedream1"></script>
   <script src="assets/vendor/pptxgen.bundle.js?v=editable_artwork"></script>
   <script src="editable-artwork.js?v=editable_artwork"></script>
   <script src="editable-generation.js?v=editable_artwork"></script>
-  <script src="app.js?v=studio2"></script>
+  <script src="image-dimensions.js?v=dimensions1"></script>
+  <script src="app.js?v=dimensions1"></script>
 
   <!-- 弹窗：📚 从提示词库选择模板导入到画布节点 -->
   <div id="modalCanvasPromptPicker" class="modal-overlay hidden" onclick="if(event.target===this) this.classList.add('hidden')" data-page-node-id="SwSSqwTwyRUuoRdeSVN5Pf">
